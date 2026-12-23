@@ -1,11 +1,11 @@
 export const DEFAULTS = Object.freeze({
-    baseUrl: 'https://api.fish.audio', model: 's2.1-pro-free', language: 'zh', book: 'Fish-Dialogue',
+    baseUrl: 'https://api.fish.audio', model: 's3-pro-free', language: 'zh', book: 'Fish-Dialogue',
     defaultVoice: '', voices: {}, voicePresets: {}, currentVoicePreset: '',
     voiceLibrary: [], voicePreviewMode: 'greeting',
     voicePreviewTexts: { zh: '你好，很高兴认识你。', ja: 'こんにちは、よろしくお願いします。', en: 'Hello, nice to meet you.', onomatopoeia: '啊…嗯…哈哈哈…' },
     auto: false, autoVoice: false, fallback: false, blockEnabled: false, blockedNames: '', directFetch: true
 });
-export const ENGINES = ['s2.1-pro-free', 's2.1-pro', 's2-pro', 's1', 'drama-3-preview'];
+export const ENGINES = ['s3-pro-free','s3-pro','drama-3','s2.1-pro-free', 's2.1-pro', 's2-pro', 's1', 'drama-3-preview'];
 
 export function normalizeSpeakerName(raw) {
     return String(raw || '').normalize('NFKC').replace(/[\u00A0\u200B-\u200F\uFEFF]/g, ' ').replace(/\s+/g, ' ').trim().toLocaleLowerCase();
@@ -86,8 +86,9 @@ export function extract(text, { language = 'orig', speaker = '', fallback = true
             const segment = segmentFromBlock(b, language);
             if (segment) segments.push(segment);
         }
-    } else if (fallback && language === 'orig') {
-        for (const value of quotes(source)) segments.push({ speaker, language, text: value, block: segments.length, paired: false });
+    } else if (fallback && (language === 'orig' || /<now_plot>/i.test(source))) {
+        const prose = (source.match(/<now_plot>[\s\S]*?<\/now_plot>/gi)?.join("\n") || source).replace(/<[^>]*>/g,"").replace(/「([^」\n]+)」|『([^』\n]+)』/g,(_,a,b)=>"“"+(a||b)+"”");
+        for (const value of quotes(prose)) segments.push({ speaker, language: 'orig', text: value, block: segments.length, paired: false });
         if (segments.length) warnings.push('普通双引号兼容模式：所有对话使用当前消息角色，无法推断其他人物。');
     }
     if (!segments.length) warnings.push('没有可播放的目标语言对话；译文必须由聊天生成模型通过世界书输出。');
@@ -337,3 +338,4 @@ ${formLines.join('\n')}
         characterFilter: { isExclude: false, names: [], tags: [] }
     };
 }
+

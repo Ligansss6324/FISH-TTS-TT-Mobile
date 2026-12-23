@@ -26,7 +26,7 @@ export function displayText(text, language, original = text) {
 export function tokenHTML(html) {
     return html.replace(/⟦FAP(\d+|WAIT|BAD)⟧/g,(_,id) => {
         if (id === 'WAIT' || id === 'BAD') return `<span class="fa-inline-note">${id === 'WAIT' ? '语音准备中…' : '语音格式错误'}</span>`;
-        return `<span class="fa-inline" data-fa-block="${id}"><button type="button" class="fa-line-play" aria-label="播放这一句">▶ 播放</button><button type="button" class="fa-line-replay" aria-label="重播这一句">↺</button><span class="fa-line-state">第 ${Number(id) + 1} 段</span></span>`;
+        return `<span class="fa-inline" data-fa-block="${id}"><button type="button" class="fa-line-play" aria-label="生成这一句">＋ 生成</button><button type="button" class="fa-line-replay" aria-label="重播这一句">↺</button><span class="fa-line-state">第 ${Number(id) + 1} 段</span></span>`;
     });
 }
 function fragment(text, doc) {
@@ -38,7 +38,7 @@ function fragment(text, doc) {
             span.className = 'fa-inline-note'; span.textContent = m[1] === 'WAIT' ? '语音准备中…' : '语音格式错误';
         } else {
             span.className = 'fa-inline'; span.dataset.faBlock = m[1];
-            for (const [name,label,aria] of [['play','▶ 播放','播放这一句'],['replay','↺','重播这一句']]) {
+            for (const [name,label,aria] of [['play','＋ 生成','生成这一句'],['replay','↺','重播这一句']]) {
                 const button = doc.createElement('button'); button.type='button'; button.className='fa-line-'+name; button.textContent=label; button.setAttribute('aria-label',aria); span.append(button);
             }
             const state = doc.createElement('span'); state.className='fa-line-state'; span.append(state);
@@ -110,12 +110,13 @@ export function patchTalkDom(target, records, language) {
 
 // If a regex or a helper owns all of the visible content, keep controls outside
 // .mes_text. Never restore removed speech text or tear down the helper's DOM.
-export function reconcileControls(element, target, records, language) {
+export function reconcileControls(element, target, records, language, embedded) {
     let dock = [...element.children].find(n => n.classList.contains('fa-line-dock'));
     const wanted = records.filter(b => segmentFromBlock(b,language));
-    const present = new Set();
+    const present = new Set(embedded);
     for (const control of target.querySelectorAll('.fa-inline[data-fa-block]')) {
         const index = Number(control.dataset.faBlock);
+        if (control.closest("#readingContent")) continue;
         if (!wanted.some(b => b.block === index) || present.has(index)) { control.remove(); continue; }
         // A host sanitizer may leave the wrapper but strip its buttons.
         if (!control.querySelector('.fa-line-play') || !control.querySelector('.fa-line-replay') || !control.querySelector('.fa-line-state')) {
@@ -136,16 +137,23 @@ export function reconcileControls(element, target, records, language) {
     }
 }
 
-function updateControlsState(element, records, settings, current, progress) {
+function updateControlsState(element, records, settings, current, progress, scope=element) {
     const id = Number(element.getAttribute("mesid"));
-    for (const control of element.querySelectorAll(".fa-inline[data-fa-block]")) {
+    for (const control of scope.querySelectorAll(".fa-inline[data-fa-block]")) {
         const b = records[Number(control.dataset.faBlock)]; if (!b) continue;
         const button = control.querySelector(".fa-line-play"), replay = control.querySelector(".fa-line-replay"), detail = control.querySelector(".fa-line-state");
         if (!button || !replay || !detail) continue;
         const muted = isBlocked(b.speaker, settings), state = current(), active = state.uiKey === (id + ":" + b.block);
-        const p = progress(id + ":" + b.block);
-        button.disabled = muted; replay.disabled = muted;
-        const label = muted ? "已屏蔽" : active && state.running ? (state.phase === "generating" ? "等待音频…" : state.paused ? "▶ 继续" : "❚❚ 暂停") : "▶ 播放";
+        const p = progress(id + ":" + b.block,b);
+        const busy=['queued','requesting','receiving','saving'].includes(p?.status);
+        button.disabled = muted || busy;
+        replay.disabled = muted || p?.status!=='ready';
+        replay.hidden = p?.status!=='ready';
+        const idle=p?.status==='failed'?'↻ 重试':p?.status!=='ready'?'＋ 生成' : "▶ 播放"; // ready
+        const label=muted?'已屏蔽':busy?'生成中…':active && state.running ?
+            (state.phase==='generating'?'读取中…':state.paused?'▶ 继续':'❚❚ 暂停'):idle;
+
+        button.setAttribute('aria-label',label);
         if (button.textContent !== label) button.textContent = label;
         const suffix = p ? ({ queued: "待合成", requesting: "请求中", receiving: "接收中", saving: "保存中", ready: "已就绪", failed: "失败", canceled: "已取消" }[p.status] || "") : "";
         const value = b.speaker + " · " + (b.block + 1) + (suffix ? " · " + suffix : "");
@@ -164,7 +172,74 @@ export function installInline({ context, settings, play, pause, resume, current,
         // Leave text placeholders through Markdown and sanitization. Only the
         // post-render DOM pass creates buttons, so the host cannot strip them.
     }
+    const watched = new Map();
+    function renderReading(element,target,records,language) {
+        const roots = [...target.querySelectorAll('#readingContent')];
+        for(const frame of target.querySelectorAll('iframe')) {
+            if(!watched.has(frame)){
+                frame.addEventListener('load',schedule);
+                watched.set(frame,{});
+            }
+            const doc=frame.contentDocument;
+            if(!doc || (!doc.getElementById('readingContent') && doc.readyState==='complete')) continue;
+            const entry=watched.get(frame);
+            if(entry.doc!==doc){
+                entry.observer?.disconnect();
+                entry.doc=doc;
+                entry.observer=new MutationObserver(changes=>{
+                    if(changes.some(m=>!m.target.closest?.('.fa-inline'))) schedule();
+                });
+                entry.observer.observe(doc,{childList:true,subtree:true});
+                if(doc.body) entry.observer.observe(doc.body,{attributes:true,attributeFilter:['class']});
+            }
+            const reading=doc.getElementById('readingContent');
+            if(reading && !doc.body.classList.contains('render-pending')) roots.push(reading);
+        }
+        const present=new Set();
+        for(const reading of roots){
+            const doc=reading.ownerDocument;
+            if(!doc.getElementById('fish-reading-css')){
+                const style=doc.createElement('style');
+                style.id='fish-reading-css';
+                style.textContent=readingStyle;
+                doc.head.append(style);
+            }
+            for (const old of reading.querySelectorAll('.fa-inline[data-fa-block]')) {
+                if (!segmentFromBlock(records[Number(old.dataset.faBlock)],language)) old.remove();
+            }
+            patchTalkDom(reading,records,language);
+            const anchors=[...reading.querySelectorAll('.bubble-text,.inline-dialogue-quote')]
+                .filter(n=>!n.closest('.fa-inline') && !n.querySelector('.fa-inline'));
+            for(const b of records){
+                if(!segmentFromBlock(b,language) || present.has(b.block))continue;
+                let control=reading.querySelector('.fa-inline[data-fa-block="'+b.block+'"]');
+                if(!control) {
+                    const clean=s=>s.replace(/\[[^\]]*\]|[\s「」『』"“”*]/g,'');
+                    const text=clean(b.text);
+                    const anchor=anchors.find(n=>!n.nextElementSibling?.matches('.fa-inline') && text && clean(n.textContent)===text);
+                    const node=fragment('⟦FAP'+b.block+'⟧',doc);
+                    control=node.querySelector('.fa-inline');
+                    if(anchor) anchor.after(node);
+                    else if(reading.querySelector('.reading-end-mark')) reading.querySelector('.reading-end-mark').before(node);
+                    else reading.append(node);
+                }
+                present.add(b.block);
+                if(doc!==document) control.onclick=event=>onClick(event,element);
+            }
+            updateControlsState(element,records,settings,current,progress,reading);
+        }
+        return present;
+    }
+    function cleanup(all=false){
+        for(const [frame,entry] of watched) if(all || !frame.isConnected){
+            entry.observer?.disconnect();
+            frame.removeEventListener('load',schedule);
+            watched.delete(frame);
+        }
+    }
+
     function render() {
+        cleanup();
         if (disconnected) return;
         for (const element of document.querySelectorAll("#chat .mes[mesid]")) {
             renderMessageElement(element, Number(element.getAttribute("mesid")));
@@ -173,10 +248,13 @@ export function installInline({ context, settings, play, pause, resume, current,
     function renderMessageElement(element, id) {
         if (!element) return;
         const message = context().chat[id], target = element.querySelector(".mes_text");
-        if (!target || !message || message.is_user || message.is_system || target.querySelector("textarea")) return;
-        const records = recordsFor(message);
+        if (!target || !message || message.is_user || message.is_system || target.querySelector("textarea:not(#readingContent *)")) return;
+        let records;
+        try { records = recordsFor(message); } catch { records=[]; }
+        if (!records.length && !target.querySelector('iframe,#readingContent') && !element.querySelector('.fa-inline') && !/talk-emo/i.test(message.mes)) return;
         patchTalkDom(target, records, languageFor(message));
-        reconcileControls(target.parentElement, target, records, languageFor(message));
+        const embedded=renderReading(element,target,records,languageFor(message));
+        reconcileControls(target.parentElement, target, records, languageFor(message),embedded);
         updateControlsState(element, records, settings, current, progress);
     }
     function schedule() { if(pending || disconnected)return; pending=true; requestAnimationFrame(()=>{pending=false;render();}); }
@@ -200,9 +278,9 @@ export function installInline({ context, settings, play, pause, resume, current,
         schedule();
     });
     const chat=document.querySelector('#chat'); if(chat)observer.observe(chat,{childList:true,characterData:true,subtree:true});
-    const onClick=async event=>{
+    const onClick=async (event,owner)=>{
         const button=event.target.closest?.('.fa-line-play,.fa-line-replay'); if(!button)return;
-        const element=button.closest('.mes[mesid]'),control=button.closest('.fa-inline'); if(!element || !control)return;
+        const element=owner || button.closest('.mes[mesid]'),control=button.closest('.fa-inline'); if(!element || !control)return;
         event.preventDefault();event.stopPropagation();
         const id=Number(element.getAttribute('mesid')),ordinal=Number(control.dataset.faBlock),b=recordsFor(context().chat[id])[ordinal];
         if(!b?.valid || isBlocked(b.speaker,settings))return;
@@ -211,9 +289,13 @@ export function installInline({ context, settings, play, pause, resume, current,
             if(button.classList.contains('fa-line-play') && state.uiKey===`${id}:${ordinal}` && state.running){
                 if(state.phase==='generating')return;
                 if(state.paused)await resume();else pause();
-            }else await play(id,ordinal);
+            }else await play(id,ordinal,b);
         }catch(e){log('ERROR',e.message);}schedule();
     };
     document.addEventListener('click',onClick);render();
-    return {refresh:schedule,schedule,disconnect(){disconnected=true;observer?.disconnect();document.removeEventListener('click',onClick);}};
+    return {refresh:schedule,schedule,disconnect(){disconnected=true;cleanup(true);observer?.disconnect();document.removeEventListener('click',onClick);}};
 }
+
+const readingStyle="#readingContent .fa-inline{display:flex;align-items:center;width:fit-content;max-width:100%;box-sizing:border-box;gap:3px;padding:0 10px 0 5px;margin:6px 0 10px;border:1px solid #57bcac80;border-radius:24px;background:#41bda41a;color:inherit;font:13px/1.4 system-ui;text-indent:0;letter-spacing:normal;user-select:none}\n#readingContent .fa-inline button{appearance:none;touch-action:manipulation;background:transparent;border:0;color:inherit;font:600 14px system-ui;white-space:nowrap;min-height:40px;min-width:40px;padding:0 6px;cursor:pointer}\n#readingContent .fa-inline button[hidden]{display:none!important}\n#readingContent .fa-line-state{font:12px/1.35 system-ui;overflow-wrap:anywhere;opacity:.78}\n#readingContent .fa-line-active{background:#41bda432;border-color:#42c5ae}\n#readingContent .fa-inline button:active{color:#25b398}\n";
+
+

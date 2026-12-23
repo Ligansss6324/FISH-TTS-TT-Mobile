@@ -1,3 +1,4 @@
+import {DEFAULTS} from './core.mjs';
 export function ttsRequest(input, apiKey) {
     const rawBase = (input.baseUrl || 'https://api.fish.audio').trim();
     const base=new URL(rawBase);
@@ -9,9 +10,9 @@ export function ttsRequest(input, apiKey) {
     if(!apiKey?.trim() || /[\r\n]/.test(apiKey)) throw Error('请填写有效 API Key');
     if(!input.voice?.trim()) throw Error('请填写音色 ID');
     if(!input.text?.trim() || Array.from(input.text).length>2000) throw Error('语音文本须为 1–2000 字符');
-    const model=input.model?.trim() || 's2.1-pro-free';
+    const model=input.model?.trim() || DEFAULTS.model;
     if(/[\r\n]/.test(model)) throw Error('模型名称无效');
-    if(base.hostname==='api.fish.audio' && !['s2.1-pro-free','s2.1-pro','s2-pro','s1','drama-3-preview'].includes(model)) throw Error('未知官方模型，请确认模型名称');
+    if(!/^[\x20-\x7e]+$/.test(model)) throw Error('模型名须为英文、数字或半角符号');
     const ttsEndpoint = new URL('v1/tts',base).href;
     const url = input.directFetch !== false ? ttsEndpoint : ('/proxy/' + ttsEndpoint);
     return {url,baseUrl:base.href,model,
@@ -91,6 +92,7 @@ export async function synthesizeBrowser(input,key,store,signal,update=()=>{},fet
         signal?.throwIfAborted();update({status:'requesting'});
         const response=await fetcher(request.url,{...request.options,signal:controller.signal,redirect:'error'});
         if(!response.ok) {
+            if([400,422].includes(response.status)) throw Error('Fish HTTP '+response.status+'，请核对模型 '+request.model+'、音色 ID 与文本。');
             if(response.status===404) {
                 throw Error(input.directFetch !== false ? 'HTTP 404：接口不存在，请检查 Base URL 是否正确。' : 'HTTP 404：请确认代理服务或 Base URL 接口地址。');
             }

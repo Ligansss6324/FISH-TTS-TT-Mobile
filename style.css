@@ -61,3 +61,33 @@
 
 #fish-dialogue .fa-default-heading { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }
 #fish-dialogue .fa-default-heading label { margin:8px 0; }
+
+#chat .fa-inline{display:flex;align-items:center;width:fit-content;max-width:100%;box-sizing:border-box;gap:3px;padding:0 10px 0 5px;margin:6px 0 10px;border:1px solid #57bcac80;border-radius:24px;background:#41bda41a;color:inherit;font:13px/1.4 system-ui;text-indent:0;letter-spacing:normal;user-select:none}
+#chat .fa-inline button{appearance:none;touch-action:manipulation;background:transparent;border:0;color:inherit;font:600 14px system-ui;white-space:nowrap;min-height:40px;min-width:40px;padding:0 6px;cursor:pointer}
+#chat .fa-inline button[hidden]{display:none!important}
+#chat .fa-line-state{font:12px/1.35 system-ui;overflow-wrap:anywhere;opacity:.78}
+#chat .fa-line-active{background:#41bda432;border-color:#42c5ae}
+#chat .fa-inline button:active{color:#25b398}
+
+#fish-launch,#fish-sheet{font:15px/1.45 system-ui,sans-serif;color:#ecfaf6;background:#13242b;border:1px solid #44635f;box-shadow:0 10px 36px #03090e55}
+#fish-launch{position:fixed;right:8px;bottom:calc(16% + env(safe-area-inset-bottom));z-index:1500;border-radius:25px;padding:10px 13px;min-height:44px;color:#8cf0d3;cursor:pointer;touch-action:manipulation}
+#fish-sheet{width:min(420px,95vw);max-width:95vw;max-height:85vh;max-height:85dvh;box-sizing:border-box;border-radius:22px;margin:auto;padding:0;overflow:auto;overscroll-behavior:contain;text-align:left}
+#fish-sheet::backdrop{background:#07131a99}
+#fish-sheet header{position:sticky;top:0;z-index:5;display:flex;align-items:center;justify-content:space-between;padding:12px 18px;background:#13242b;color:#8ce9d1;font-size:17px}
+#fish-sheet main{padding:0 14px 14px}
+#fish-sheet main>section,#fish-sheet main>details{padding:14px;background:#1e343d;border-radius:14px;margin-bottom:10px}
+#fish-sheet :is(label,small,output){display:block;margin:5px 0}
+#fish-sheet :is(output,small){font-size:13px;color:#bbd3d5;overflow-wrap:anywhere}
+#fish-sheet :where(button,select,input:not([type=checkbox])){color:#effafa;background:#10242c;min-height:42px;border-radius:10px;border:1px solid #456069;padding:7px 10px;box-sizing:border-box;font:inherit;width:100%;margin:3px 0}
+#fish-sheet button,#fish-sheet summary{cursor:pointer;touch-action:manipulation}
+#fish-sheet header button{width:42px;flex:none}
+#fish-sheet [data-action]{background:#84e0c6;color:#0c3535;font-weight:600}
+#fish-sheet input[type=checkbox]{width:19px;height:19px;vertical-align:middle;accent-color:#73dcbf}
+#fish-sheet .fish-pair{display:flex;gap:8px}
+#fish-sheet #fish-dialogue .inline-drawer-content{display:block!important}
+#fish-sheet #fish-dialogue .inline-drawer-header{display:none}
+#fish-sheet .fa-voice-picker{position:relative}
+#fish-sheet .fa-voice-lib-menu{position:absolute;z-index:4;background:#163039;max-height:160px;overflow:auto;width:100%}
+#fish-sheet .fa-voice-picker-arrow{position:absolute;right:10px;top:12px}
+#fish-sheet summary{padding:5px 0}
+

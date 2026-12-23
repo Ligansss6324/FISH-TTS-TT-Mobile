@@ -31,7 +31,7 @@ export class SpeechQueue {
             const controller = new AbortController(); this.controller = controller;
             this.changed(this);
             try {
-                const blob = await this.synthesize(item, controller.signal);
+                const blob = item.prepared || await this.synthesize(item, controller.signal);
                 if (controller.signal.aborted || epoch !== this.epoch) continue;
                 if (this.url) this.revokeURL(this.url);
                 this.url = this.createURL(blob); this.audio.src = this.url; this.phase = 'playing'; this.changed(this);

@@ -1,3 +1,4 @@
+import { installPanel } from './panel.mjs';
 import { BrowserAudioStore, synthesizeBrowser } from './browser-audio.mjs';
 import { DEFAULTS, extract, resolveVoice, normalizeSpeakerName, parseSpeakerAndForm, findVoiceKey, pickAutoVoice, selectLanguage, upgradeWorldbook, blocks, dialogueRecords, segmentFromBlock, isBlocked, buildCharacterFormWorldbookEntry } from './core.mjs';
 import { SpeechQueue } from './player.mjs';
@@ -9,6 +10,10 @@ import { defaultVoicePreview, voicePreview, voicePreviewText } from './preview.m
 const ctx = () => SillyTavern.getContext();
 const KEY = 'fish_dialogue_v1';
 const settings = ctx().extensionSettings[KEY] = { ...structuredClone(DEFAULTS), ...ctx().extensionSettings[KEY] };
+if (window.__TAURITAVERN__ && !settings.ttRouteInitialized) {
+    if (/^https:\/\/api\.fish\.audio(?:\/|$)/i.test(settings.baseUrl)) settings.directFetch=false;
+    settings.ttRouteInitialized=true;
+}
 if (settings.schemaVersion !== 110) {
     settings.fallback = false;
     settings.schemaVersion = 110;
@@ -19,7 +24,7 @@ settings.currentVoicePreset ||= '';
 settings.voiceLibrary ||= [];
 settings.voicePreviewMode ||= 'greeting';
 settings.voicePreviewTexts = { ...DEFAULTS.voicePreviewTexts, ...(settings.voicePreviewTexts || {}) };
-settings.browserLibraryId ||= crypto.randomUUID();
+settings.browserLibraryId ||= crypto.randomUUID?.() || ctx().uuidv4();
 ctx().saveSettingsDebounced();
 const browserStore = new BrowserAudioStore(settings.browserLibraryId);
 let apiKey = settings.savedApiKey || ''; // Saved only on explicit user action.
@@ -35,7 +40,7 @@ let autoVoiceEmptyLogged = false;
 let autoBindTimer = 0;
 const root = document.createElement('section'); root.id = 'fish-dialogue';
 root.innerHTML = `
-<div class="inline-drawer"><div class="inline-drawer-toggle inline-drawer-header" role="button" tabindex="0"><b>Fish 对话音声</b><div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div></div><div class="inline-drawer-content"><small>版本 1.7.0</small>
+<div class="inline-drawer"><div class="inline-drawer-toggle inline-drawer-header" role="button" tabindex="0"><b>Fish 对话音声</b><div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div></div><div class="inline-drawer-content"><small>版本 1.8.0</small>
 <div class="fa-status" id="fa-status">就绪</div>
 <label class="checkbox_label"><input id="fa-auto" type="checkbox"> 新回复自动配音</label><small>按顺序生成对白并保存到本地，不自动播放。</small>
 <div class="fa-row"><button id="fa-latest">聊天序号音频生成</button></div>
@@ -44,16 +49,16 @@ root.innerHTML = `
 <label>Base URL（服务根地址，末尾 /v1 也可）<input id="fa-base" class="text_pole"></label>
 <label>API Key<input id="fa-key" class="text_pole" type="password" autocomplete="off"></label>
 <button id="fa-key-save">保存API KEY</button><small>保存到账户设置；留空保存可清除。账户设置备份可能包含此密钥。</small>
-<label>语音引擎<input id="fa-model" class="text_pole" type="text" placeholder="s2.1-pro-free"></label>
-<label class="checkbox_label"><input id="fa-direct-fetch" type="checkbox"> 前端直连 / 本地代理（TauriTavern 勾选此项，绕过 CORS 代理）</label>
-<small>原生酒馆依赖 enableCorsProxy；TauriTavern 或配合本地反代（如 127.0.0.1）请勾选直连。</small>
+<label>语音引擎<input id="fa-model" class="text_pole" type="text" placeholder="s3-pro-free"></label>
+<label class="checkbox_label"><input id="fa-direct-fetch" type="checkbox"> 前端直连（关闭时使用酒馆代理）</label>
+<small>新版 TT 建议关闭直连。旧版 TT 无代理时可切换直连。</small>
 </details>
 <details open><summary>语言与世界书</summary>
 <label>专用世界书名称<input id="fa-book" class="text_pole"></label>
 <label>输出语言<select id="fa-language"><option value="orig">原文（关闭配音世界书）</option><option value="zh">中文</option><option value="en">英语</option><option value="ja">日语</option></select></label>
 <div class="fa-row"><button id="fa-apply-language">应用语言</button><button id="fa-install-book">安装 / 挂载世界书</button><button id="fa-upgrade-book">升级世界书</button><button id="fa-add-regex">添加正则</button></div>
 <small>语言选择在“应用”成功后生效；只改变下一次聊天生成的提示词，旧消息不会自动翻译。挂载为全局世界书，语言条目为该账户所有聊天共享。</small>
-<label class="checkbox_label"><input id="fa-fallback" type="checkbox"> 无标记时兼容普通双引号</label>
+<label class="checkbox_label"><input id="fa-fallback" type="checkbox"> 原文模式或 now_plot 正文中兼容双引号及「」『』</label>
 </details>
 <details open><summary>角色音色</summary>
 <div class="fa-default-heading"><label for="fa-default">默认音色 ID</label><button id="fa-preview-default" type="button">试听默认音色</button></div><input id="fa-default" class="text_pole">
@@ -153,11 +158,13 @@ async function api(action,input={},signal,update) {
     if(action==='library/limit')return browserStore.setLimit(input.maxFiles);
     if(action==='audio'){
         const blob=await browserStore.read(input.id);
+        if(!blob) for(const t of generator.tasks) if(t.item.assetId===input.id)t.status='canceled';
         if(!blob)throw Error('音频已清理；请点击对应对白重新生成');
         return blob;
     }
     throw Error('不支持的本地操作');
 }
+const recentAudio = new Map();
 const generator = new SynthesisQueue({synthesize:synthesizeRaw, changed:renderProgress});
 function renderProgress() {
     const tasks = generator.tasks;
@@ -225,6 +232,15 @@ async function synthesizeRaw(item, signal, update) {
         const blob = await api('tts', payload, signal, update);
         update({cacheSource:payload.cacheSource});
         item.assetId = payload.assetId;
+        if (item.uiKey && !signal.aborted) {
+            recentAudio.set(item.assetId,blob);
+            let size=0;
+            for(const [id,data] of [...recentAudio].reverse()) {
+                size+=data.size;
+                if(size>24*1024*1024) recentAudio.delete(id);
+            }
+        }
+
         if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
         log('INFO', `${payload.cacheSource === 'disk' ? '本地音频命中' : '合成并保存完成'}：${Math.round(performance.now() - start)} ms，${blob.size} 字节`);
         return blob;
@@ -723,7 +739,7 @@ function collectVoices(strict = false) {
 }
 function syncVoices({ strict = false, stop = false } = {}) {
     const voices = collectVoices(strict);
-    settings.voices = voices; save(); voiceWarned.clear();
+    settings.voices = voices; inline?.schedule(); save(); voiceWarned.clear();
     if (stop) stopAll();
     return voices;
 }
@@ -1039,18 +1055,39 @@ click('library-refresh', refreshLibrary);
 click('limit-save', async () => {
     stopAll();
     const result = await api('library/limit', { maxFiles: Number($('limit').value) });
-    await refreshLibrary(); log('INFO', `保留上限已保存，清理 ${result.removed} 个最旧音频`);
+    recentAudio.clear(); await refreshLibrary(); log('INFO', `保留上限已保存，清理 ${result.removed} 个最旧音频`);
 });
 
-inline = installInline({ context: ctx, settings, log, progress: key => generator.tasks.findLast(t => t.item.uiKey === key), pause: () => queue.pause(), resume: () => queue.resume(),
+function progress(key,b) {
+    const message=ctx().chat[Number(key.split(':')[0])];
+    const voice=resolveVoice(b,settings).voice;
+    return generator.tasks.findLast(t=>t.item.uiKey===key && t.item.messageRef===message &&
+        t.item.voice===voice && t.item.model===settings.model && t.item.baseUrl===settings.baseUrl &&
+        t.item.text===b.text && t.item.language===b.tag && t.item.speaker===b.speaker && t.key===generator.key(t.item));
+}
+inline = installInline({ context: ctx, settings, log, progress, pause: () => queue.pause(), resume: () => queue.resume(),
     current: () => ({ uiKey: queue.current?.uiKey, running: queue.running, paused: queue.paused, phase: queue.phase }),
-    async play(id, ordinal) {
-        const message = ctx().chat[id];
-        const segment = segmentFromBlock(dialogueRecords(message.mes,{...settings,speaker:message.name || ctx().name2})[ordinal], message.extra?.fish_dialogue?.language || settings.language);
+    play(id, ordinal, b) {
+        const message = ctx().chat[id], uiKey=id+':'+ordinal;
+        const segment = segmentFromBlock(b, settings.language);
         if (!segment || isBlocked(segment.speaker, settings)) return;
-        enqueue([{ ...segment, messageRef: message, uiKey: `${id}:${ordinal}` }], true);
+        autoBindSegments([segment]);
+        const voice=resolveVoice(segment,settings).voice;
+        if(!voice) throw Error('请先打开 Fish，填写默认音色或角色音色 ID');
+        const task=progress(uiKey,b);
+        if(task?.status==='ready'){
+            const libraryId=task.item.assetId;
+            queue.stop();
+            queue.enqueue([{...segment,uiKey,libraryId,prepared:recentAudio.get(libraryId)}]);
+            return;
+        }
+        if(task && !['failed','canceled'].includes(task.status)) return;
+        generator.submit({...segment,voice,uiKey,messageRef:message,model:settings.model,
+            baseUrl:settings.baseUrl,directFetch:settings.directFetch},{retainAudio:false});
     },
 });
+installPanel({root,settings,$,stopAll,attachVoicePicker});
+
 
 const c = ctx();
 let generationLanguage = settings.language;
@@ -1076,5 +1113,6 @@ for (const event of ['CHAT_CHANGED', 'MESSAGE_SWIPED', 'MESSAGE_DELETED', 'MESSA
 }
 for (const event of ['MORE_MESSAGES_LOADED', 'CHAT_LOADED', 'APP_READY']) if (c.eventTypes[event]) c.eventSource.on(c.eventTypes[event], () => { inline.schedule(); scheduleAutoBind(200); });
 $('audio').addEventListener('pause', () => inline.schedule());
-window.addEventListener('pagehide', () => { stopAll(); clearInterval(progressTimer); inline.disconnect(); apiKey = ''; });
-log('INFO', '1.7.0 已加载；请点“升级世界书”和“添加正则”，启用 Talk-Emo 协议。');
+window.addEventListener('pagehide', event => { if(event.persisted){queue.stop();return;} stopAll(); clearInterval(progressTimer); inline.disconnect(); apiKey = ''; });
+log('INFO', '1.8.0 已加载；请点“升级世界书”和“添加正则”，启用 Talk-Emo 协议。');
+
