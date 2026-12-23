@@ -40,7 +40,7 @@ let autoVoiceEmptyLogged = false;
 let autoBindTimer = 0;
 const root = document.createElement('section'); root.id = 'fish-dialogue';
 root.innerHTML = `
-<div class="inline-drawer"><div class="inline-drawer-toggle inline-drawer-header" role="button" tabindex="0"><b>Fish 对话音声</b><div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div></div><div class="inline-drawer-content"><small>版本 1.8.0</small>
+<div class="inline-drawer"><div class="inline-drawer-toggle inline-drawer-header" role="button" tabindex="0"><b>Fish 对话音声</b><div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div></div><div class="inline-drawer-content"><small>版本 1.8.1</small>
 <div class="fa-status" id="fa-status">就绪</div>
 <label class="checkbox_label"><input id="fa-auto" type="checkbox"> 新回复自动配音</label><small>按顺序生成对白并保存到本地，不自动播放。</small>
 <div class="fa-row"><button id="fa-latest">聊天序号音频生成</button></div>
@@ -1114,5 +1114,5 @@ for (const event of ['CHAT_CHANGED', 'MESSAGE_SWIPED', 'MESSAGE_DELETED', 'MESSA
 for (const event of ['MORE_MESSAGES_LOADED', 'CHAT_LOADED', 'APP_READY']) if (c.eventTypes[event]) c.eventSource.on(c.eventTypes[event], () => { inline.schedule(); scheduleAutoBind(200); });
 $('audio').addEventListener('pause', () => inline.schedule());
 window.addEventListener('pagehide', event => { if(event.persisted){queue.stop();return;} stopAll(); clearInterval(progressTimer); inline.disconnect(); apiKey = ''; });
-log('INFO', '1.8.0 已加载；请点“升级世界书”和“添加正则”，启用 Talk-Emo 协议。');
+log('INFO', '1.8.1 已加载；请点“升级世界书”和“添加正则”，启用 Talk-Emo 协议。');
 

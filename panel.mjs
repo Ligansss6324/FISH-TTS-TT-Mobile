@@ -1,14 +1,15 @@
+import { draggable } from './drag.mjs';
 import { ENGINES } from './core.mjs';
 
 export function installPanel({root,settings,$,stopAll,attachVoicePicker}) {
     const launcher=document.createElement('button');
     launcher.id='fish-launch'; launcher.type='button';
-    launcher.textContent='♫ Fish'; launcher.title='打开 Fish 对话音声';
+    launcher.textContent='♫ Fish'; launcher.title='轻点打开 Fish，拖动可移位';
     const panel=document.createElement('dialog');
     panel.id='fish-sheet';
     panel.setAttribute('aria-label','Fish 对话音声');
     panel.innerHTML=`
-    <header><strong>♫　Fish 对话音声</strong><button type="button" aria-label="关闭">✕</button></header>
+    <header><strong>⠿　Fish 对话音声 1.8.1</strong><button type="button" aria-label="关闭">✕</button></header>
     <main>
       <section><small>语音引擎</small><select data-engine aria-label="语音引擎"></select>
         <label>默认音色<input data-voice placeholder="音色 ID 或从音色库选择"></label>
@@ -68,17 +69,24 @@ export function installPanel({root,settings,$,stopAll,attachVoicePicker}) {
     const marker=document.createComment('Fish settings');
     const more=q('[data-more]');
     more.ontoggle=()=>{if(panel.open)refresh();};
+    draggable(launcher,launcher,'fish-launch-position');
+    const restorePanel=draggable(panel,q('header'),'fish-panel-position');
     launcher.onclick=()=>{
         root.before(marker);more.append(root);
         refresh();status();
         for(const id of ['status','progress-summary','preview-default'])watcher.observe($(id),{childList:true});
         q('[data-config]').open=!$('key').value;
-        panel.showModal();
+        panel.showModal(); restorePanel();
     };
-    q('header button').onclick=()=>panel.close();
+    const close=q('header button');
+    close.onclick=()=>panel.close();
+    close.addEventListener('touchend',e=>{
+        if(e.cancelable)e.preventDefault();
+        const p=e.changedTouches[0];
+        if(p && close.contains(document.elementFromPoint(p.clientX,p.clientY)))panel.close();
+    },{passive:false});
     panel.onclose=()=>{
         watcher.disconnect();marker.replaceWith(root);
         more.open=false;q('[data-sync="key"]').value='';
     };
 }
-
