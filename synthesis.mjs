@@ -5,7 +5,7 @@ export class SynthesisQueue {
         Object.assign(this, { synthesize, changed, maxBufferedBytes });
         this.tasks = []; this.pending = []; this.bufferedBytes = 0; this.epoch = 0; this.running = false;
     }
-    key(item) { return JSON.stringify([item.uiKey, item.text, item.speaker, item.language, item.voice, item.model, item.baseUrl, item.messageRef?.mes]); }
+    key(item) { return JSON.stringify([item.text, item.speaker, item.language, item.voice, item.model, item.baseUrl]); }
     submit(item, { retainAudio = true } = {}) {
         const key = this.key(item);
         const existing = this.tasks.find(t => t.key === key && (['queued','requesting','receiving','saving'].includes(t.status) || t.blob));

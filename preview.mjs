@@ -15,7 +15,7 @@ export function voicePreviewText(language, settings) {
     return texts[key] || DEFAULT_TEXTS[key];
 }
 
-export function voicePreview({ voice, language, text, previewContext = 'default' }, settings) {
+export function voicePreview({ voice, language, text, previewContext = 'library' }, settings) {
     if (!voice?.trim()) throw new Error('请先填写音色 ID');
     const key = normalizeLanguage(language);
     return {
@@ -25,12 +25,4 @@ export function voicePreview({ voice, language, text, previewContext = 'default'
         baseUrl: settings.baseUrl, directFetch: settings.directFetch,
         preview: true, previewContext,
     };
-}
-
-export function defaultVoicePreview(settings, text) {
-    return voicePreview({
-        voice: settings.defaultVoice,
-        language: settings.language === 'orig' ? 'zh' : settings.language,
-        text, previewContext: 'default',
-    }, settings);
 }

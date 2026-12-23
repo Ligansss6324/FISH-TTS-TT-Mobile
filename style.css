@@ -59,8 +59,8 @@
 #fish-dialogue .fa-row, #fish-dialogue .fa-voice, #fish-dialogue .fa-library-item { min-width:0; }
 #fish-dialogue .inline-drawer-content { overflow-x:auto; }
 
-#fish-dialogue .fa-default-heading { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }
-#fish-dialogue .fa-default-heading label { margin:8px 0; }
+
+
 
 #chat .fa-inline{display:flex;align-items:center;width:fit-content;max-width:100%;box-sizing:border-box;gap:3px;padding:0 10px 0 5px;margin:6px 0 10px;border:1px solid #57bcac80;border-radius:24px;background:#41bda41a;color:inherit;font:13px/1.4 system-ui;text-indent:0;letter-spacing:normal;user-select:none}
 #chat .fa-inline button{appearance:none;touch-action:manipulation;background:transparent;border:0;color:inherit;font:600 14px system-ui;white-space:nowrap;min-height:40px;min-width:40px;padding:0 6px;cursor:pointer}
@@ -90,4 +90,3 @@
 #fish-sheet .fa-voice-lib-menu{position:absolute;z-index:4;background:#163039;max-height:160px;overflow:auto;width:100%}
 #fish-sheet .fa-voice-picker-arrow{position:absolute;right:10px;top:12px}
 #fish-sheet summary{padding:5px 0}
-

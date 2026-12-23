@@ -1,12 +1,7 @@
+import { serviceRoot, speechKey, fingerprint } from './speech-cache.mjs';
 import {DEFAULTS} from './core.mjs';
 export function ttsRequest(input, apiKey) {
-    const rawBase = (input.baseUrl || 'https://api.fish.audio').trim();
-    const base=new URL(rawBase);
-    if(!['http:','https:'].includes(base.protocol) || base.username || base.password || base.search || base.hash) throw Error('Base URL 必须为不含账号、查询参数的 HTTP/HTTPS 地址');
-    if(base.protocol==='http:' && !['localhost','127.0.0.1'].includes(base.hostname) && !base.hostname.endsWith('.local')) {
-        // Allow local reverse proxy / relays over http, require https for remote
-    }
-    base.pathname=base.pathname.replace(/\/+$/,'').replace(/\/v1$/,'')+'/';
+    const base=new URL(serviceRoot(input.baseUrl));
     if(!apiKey?.trim() || /[\r\n]/.test(apiKey)) throw Error('请填写有效 API Key');
     if(!input.voice?.trim()) throw Error('请填写音色 ID');
     if(!input.text?.trim() || Array.from(input.text).length>2000) throw Error('语音文本须为 1–2000 字符');
@@ -19,9 +14,7 @@ export function ttsRequest(input, apiKey) {
         options:{method:'POST',headers:{Authorization:'Bearer '+apiKey.trim(),model,'Content-Type':'application/json'},body:JSON.stringify({text:input.text,reference_id:input.voice.trim(),format:'mp3',latency:'normal'})}};
 }
 export async function audioKey(input) {
-    const data=JSON.stringify([input.baseUrl,input.model,input.voice,input.language,input.speaker,input.text,input.link || null]);
-    const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(data));
-    return [...new Uint8Array(hash)].map(x=>x.toString(16).padStart(2,'0')).join('');
+    return fingerprint(speechKey(input));
 }
 export class BrowserAudioStore {
     constructor(scope) { this.name='fish-dialogue-audio-'+scope; }
@@ -58,15 +51,15 @@ export class BrowserAudioStore {
     mutate({input,blob,id,limit},signal) {return this.transaction('readwrite',(tx,set)=>{
         const meta=tx.objectStore('meta'), audio=tx.objectStore('audio'), settings=tx.objectStore('settings');
         if(limit!==undefined)settings.put(limit,'limit');
-        if(blob){audio.put(blob,id);meta.put({id,speaker:input.speaker || '',language:input.language,link:input.link || null,createdAt:Date.now(),bytes:blob.size},id);}
+        if(blob){audio.put(blob,id);meta.put({version:2,id,speaker:input.speaker || '',language:input.language,link:input.link || null,createdAt:Date.now(),bytes:blob.size},id);}
         const all=meta.getAll(), cap=settings.get('limit');
         cap.onsuccess=()=>{
             const entries=all.result.sort((a,b)=>a.createdAt-b.createdAt || a.id.localeCompare(b.id));
             const remove=entries.slice(0,Math.max(0,entries.length-(cap.result || 200)));
             for(const row of remove){meta.delete(row.id);audio.delete(row.id);}
-            set({removed:remove.length});
+            set({removed:remove.length,entries:entries.slice(remove.length)});
         };
-    },signal);}
+    },signal).then(({removed,entries})=>{this.onIndex?.(entries);return {removed};});}
 }
 export function detectAudioType(bytes) {
     const text=(start,end)=>String.fromCharCode(...bytes.slice(start,end));

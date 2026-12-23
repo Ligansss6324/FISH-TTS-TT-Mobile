@@ -144,13 +144,14 @@ function updateControlsState(element, records, settings, current, progress, scop
         const button = control.querySelector(".fa-line-play"), replay = control.querySelector(".fa-line-replay"), detail = control.querySelector(".fa-line-state");
         if (!button || !replay || !detail) continue;
         const muted = isBlocked(b.speaker, settings), state = current(), active = state.uiKey === (id + ":" + b.block);
-        const p = progress(id + ":" + b.block,b);
-        const busy=['queued','requesting','receiving','saving'].includes(p?.status);
-        button.disabled = muted || busy;
+        const p = muted ? null : progress(id + ":" + b.block,b);
+        const unbound=p?.status==='unbound';
+        const busy=['checking','queued','requesting','receiving','saving'].includes(p?.status);
+        button.disabled = muted || unbound || busy;
         replay.disabled = muted || p?.status!=='ready';
         replay.hidden = p?.status!=='ready';
         const idle=p?.status==='failed'?'↻ 重试':p?.status!=='ready'?'＋ 生成' : "▶ 播放"; // ready
-        const label=muted?'已屏蔽':busy?'生成中…':active && state.running ?
+        const label=muted?'已屏蔽':unbound?'未绑定':p?.status==='checking'?'读取中…':busy?'生成中…':active && state.running ?
             (state.phase==='generating'?'读取中…':state.paused?'▶ 继续':'❚❚ 暂停'):idle;
 
         button.setAttribute('aria-label',label);

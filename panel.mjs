@@ -1,7 +1,7 @@
 import { draggable } from './drag.mjs';
 import { ENGINES } from './core.mjs';
 
-export function installPanel({root,settings,$,stopAll,attachVoicePicker}) {
+export function installPanel({root,settings,$,stopAll,attachVoicePicker,bindRole,chatSpeakers,log}) {
     const launcher=document.createElement('button');
     launcher.id='fish-launch'; launcher.type='button';
     launcher.textContent='♫ Fish'; launcher.title='轻点打开 Fish，拖动可移位';
@@ -9,17 +9,20 @@ export function installPanel({root,settings,$,stopAll,attachVoicePicker}) {
     panel.id='fish-sheet';
     panel.setAttribute('aria-label','Fish 对话音声');
     panel.innerHTML=`
-    <header><strong>⠿　Fish 对话音声 1.8.1</strong><button type="button" aria-label="关闭">✕</button></header>
+    <header><strong>⠿　Fish 对话音声 1.9.0</strong><button type="button" aria-label="关闭">✕</button></header>
     <main>
       <section><small>语音引擎</small><select data-engine aria-label="语音引擎"></select>
-        <label>默认音色<input data-voice placeholder="音色 ID 或从音色库选择"></label>
-        <div class="fish-pair"><button data-action="preview-default">试听音色</button><button data-stop>停止全部</button></div>
+        <label>角色库 · 手动添加或更新<input data-role list="fish-speakers" placeholder="填写角色名或从本聊天选择"></label>
+        <datalist id="fish-speakers"></datalist>
+        <label>角色音色<input data-voice placeholder="音色 ID 或从音色库选择"></label>
+        <div class="fish-pair"><button data-bind>保存角色</button><button data-stop>停止全部</button></div>
+        <small data-count></small>
       </section>
       <section>
         <label><input type="checkbox" data-sync="fallback"> 美化正文无标记时读取引号对白</label>
-        <label><input type="checkbox" data-sync="auto"> 新回复自动生成</label>
+
         <label><input type="checkbox" data-sync="direct-fetch"> 前端直连（关闭用酒馆代理）</label>
-        <button data-action="latest">生成最新回复</button>
+        <button data-action="latest">生成最新回复 · 仅已绑定角色</button>
         <output></output>
       </section>
       <details data-config><summary>连接与密钥</summary>
@@ -38,7 +41,21 @@ export function installPanel({root,settings,$,stopAll,attachVoicePicker}) {
         $(id).dispatchEvent(new Event(check?'change':'input',{bubbles:true}));
     };
     attachVoicePicker(voice);
-    voice.oninput=()=>sync('default',voice.value);
+    const role=q('[data-role]');
+    const count=()=>q('[data-count]').textContent='角色库已添加 '+Object.keys(settings.voices||{}).length+' 人 · 未绑定不生成';
+    role.oninput=()=>{
+        const entry=Object.hasOwn(settings.voices,role.value.trim())?settings.voices[role.value.trim()]:null;
+        voice.value=typeof entry==='string'?entry:entry?.default || '';
+    };
+    q('[data-bind]').onclick=()=>{
+        try {
+            bindRole(role.value.trim(),voice.value.trim());
+            if(![...q('#fish-speakers').options].some(opt=>opt.value===role.value.trim()))
+                q('#fish-speakers').append(new Option(role.value.trim(),role.value.trim()));
+            count();role.value='';voice.value='';
+        } catch(error){log('ERROR',error.message);}
+    };
+
     model.onchange=()=>sync('model',model.value);
     for(const el of panel.querySelectorAll('[data-sync]')){
         const check=el.type==='checkbox';
@@ -47,7 +64,8 @@ export function installPanel({root,settings,$,stopAll,attachVoicePicker}) {
     function refresh(){
         model.replaceChildren(...[...new Set([...ENGINES,settings.model])].map(m=>new Option(m,m)));
         model.value=settings.model;
-        voice.value=$('default').value;
+        count();
+
         for(const el of panel.querySelectorAll('[data-sync]')){
             const prop=el.type==='checkbox'?'checked':'value';
             el[prop]=$(el.dataset.sync)[prop];
@@ -61,7 +79,7 @@ export function installPanel({root,settings,$,stopAll,attachVoicePicker}) {
     q('[data-stop]').onclick=stopAll;
     const status=()=>{
         q('output').textContent=$('status').textContent+' · '+$('progress-summary').textContent;
-        q('[data-action="preview-default"]').textContent=$('preview-default').textContent;
+
     };
     const watcher=new MutationObserver(status);
     root.addEventListener('input',()=>{if(panel.open)refresh();});
@@ -74,7 +92,10 @@ export function installPanel({root,settings,$,stopAll,attachVoicePicker}) {
     launcher.onclick=()=>{
         root.before(marker);more.append(root);
         refresh();status();
-        for(const id of ['status','progress-summary','preview-default'])watcher.observe($(id),{childList:true});
+        const names=new Set([...chatSpeakers(),...Object.keys(settings.voices||{})]);
+        q('#fish-speakers').replaceChildren(...[...names].map(name=>new Option(name,name)));
+        role.value='';voice.value='';
+        for(const id of ['status','progress-summary'])watcher.observe($(id),{childList:true});
         q('[data-config]').open=!$('key').value;
         panel.showModal(); restorePanel();
     };

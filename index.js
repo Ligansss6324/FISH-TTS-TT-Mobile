@@ -1,11 +1,12 @@
+import { SpeechCache } from './speech-cache.mjs';
 import { installPanel } from './panel.mjs';
 import { BrowserAudioStore, synthesizeBrowser } from './browser-audio.mjs';
-import { DEFAULTS, extract, resolveVoice, normalizeSpeakerName, parseSpeakerAndForm, findVoiceKey, pickAutoVoice, selectLanguage, upgradeWorldbook, blocks, dialogueRecords, segmentFromBlock, isBlocked, buildCharacterFormWorldbookEntry } from './core.mjs';
+import { DEFAULTS, extract, resolveVoice, findVoiceKey, selectLanguage, upgradeWorldbook, dialogueRecords, segmentFromBlock, isBlocked, buildCharacterFormWorldbookEntry } from './core.mjs';
 import { SpeechQueue } from './player.mjs';
 import { SynthesisQueue } from './synthesis.mjs';
 import { installInline } from './inline.mjs';
 import { installPromptRegex } from './prompt-regex.mjs';
-import { defaultVoicePreview, voicePreview, voicePreviewText } from './preview.mjs';
+import { voicePreview, voicePreviewText } from './preview.mjs';
 
 const ctx = () => SillyTavern.getContext();
 const KEY = 'fish_dialogue_v1';
@@ -19,7 +20,11 @@ if (settings.schemaVersion !== 110) {
     settings.schemaVersion = 110;
     ctx().saveSettingsDebounced();
 }
+delete settings.auto;
+delete settings.autoVoice;
+delete settings.defaultVoice;
 settings.voicePresets ||= {};
+for(const preset of Object.values(settings.voicePresets))if(preset && typeof preset==='object')delete preset.defaultVoice;
 settings.currentVoicePreset ||= '';
 settings.voiceLibrary ||= [];
 settings.voicePreviewMode ||= 'greeting';
@@ -29,20 +34,16 @@ ctx().saveSettingsDebounced();
 const browserStore = new BrowserAudioStore(settings.browserLibraryId);
 let apiKey = settings.savedApiKey || ''; // Saved only on explicit user action.
 const audio = new Audio(); audio.preload = 'auto';
-const logs = [], seen = new Map();
-const voiceWarned = new Map();
+const logs = [];
+
 let worldModule;
 let inline, libraryEntries = [];
 const voicePickers = new Set();
 let librarySyncTimer = 0;
-const autoVoiceMissed = new Set();
-let autoVoiceEmptyLogged = false;
-let autoBindTimer = 0;
 const root = document.createElement('section'); root.id = 'fish-dialogue';
 root.innerHTML = `
-<div class="inline-drawer"><div class="inline-drawer-toggle inline-drawer-header" role="button" tabindex="0"><b>Fish 对话音声</b><div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div></div><div class="inline-drawer-content"><small>版本 1.8.1</small>
+<div class="inline-drawer"><div class="inline-drawer-toggle inline-drawer-header" role="button" tabindex="0"><b>Fish 对话音声</b><div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div></div><div class="inline-drawer-content"><small>版本 1.9.0</small>
 <div class="fa-status" id="fa-status">就绪</div>
-<label class="checkbox_label"><input id="fa-auto" type="checkbox"> 新回复自动配音</label><small>按顺序生成对白并保存到本地，不自动播放。</small>
 <div class="fa-row"><button id="fa-latest">聊天序号音频生成</button></div>
 <label>聊天文本序号（留空为最新回复）<input id="fa-message" type="number" min="0" class="text_pole"></label>
 <details open><summary>连接设置</summary>
@@ -60,13 +61,11 @@ root.innerHTML = `
 <small>语言选择在“应用”成功后生效；只改变下一次聊天生成的提示词，旧消息不会自动翻译。挂载为全局世界书，语言条目为该账户所有聊天共享。</small>
 <label class="checkbox_label"><input id="fa-fallback" type="checkbox"> 原文模式或 now_plot 正文中兼容双引号及「」『』</label>
 </details>
-<details open><summary>角色音色</summary>
-<div class="fa-default-heading"><label for="fa-default">默认音色 ID</label><button id="fa-preview-default" type="button">试听默认音色</button></div><input id="fa-default" class="text_pole">
-<label class="checkbox_label"><input id="fa-auto-voice" type="checkbox"> 自动为未绑定角色匹配音色</label><small>开启后，聊天中出现且尚未绑定音色的角色会自动从音色库按角色描述补配；已有绑定不会被覆盖。</small>
+<details open><summary>角色库 · 手动绑定音色</summary>
 <label class="checkbox_label"><input id="fa-block-enabled" type="checkbox"> 启用角色屏蔽</label>
 <label>屏蔽角色名字（每行一个）<textarea id="fa-block-names" class="text_pole" rows="2" placeholder="例如：屏蔽角色名字"></textarea></label>
 <small>屏蔽只影响语音，中文对白照常显示。修改后立即停止当前队列。</small>
-<small>角色名自动归一化全角/半角、大小写和空白；编辑后自动保存，空白音色使用默认音色。</small>
+<small>角色名自动归一化全角/半角、大小写和空白；编辑后自动保存，只为已绑定音色的角色生成对白。</small>
 <div id="fa-voices"></div><button id="fa-add">添加角色</button><button id="fa-save-voices">保存角色绑定</button><button id="fa-reload-voices">重新加载绑定</button>
 </details>
 <details open><summary>音色库</summary>
@@ -77,19 +76,19 @@ root.innerHTML = `
 <label>英语试听文字<input id="fa-preview-text-en" class="text_pole"></label>
 <label>拟声词试听文字<input id="fa-preview-text-ono" class="text_pole"></label>
 </details>
-<small>音色库按中文 / 日语 / 英语三大主类管理；下拉选项只显示名称，鼠标悬停可查看完整 ID。“描述 / 标签”用于自动匹配角色音色。</small>
+<small>音色库按中文 / 日语 / 英语三大主类管理；下拉选项只显示名称，鼠标悬停可查看完整 ID。音色库仅用于手动选择和试听。</small>
 <div id="fa-library-rows"></div>
 <button id="fa-library-add">添加音色</button>
 <label>批量粘贴音色（主类标题行可选，可写“日语/低沉”作为小类）<textarea id="fa-library-batch" class="text_pole" rows="5" placeholder="日语&#10;70b6d85050654441b5280bc0808bab11 自用低沉&#10;&#10;中文&#10;1a4942a3672d4420b23e3c9c97015e3d 姐姐"></textarea></label>
 <div class="fa-row"><button id="fa-library-batch-apply">解析并加入</button><button id="fa-library-export">导出音色库</button><button id="fa-library-import">导入音色库</button><input id="fa-library-import-file" type="file" accept="application/json,.json" hidden></div>
-<small>音色库独立于音声预设；预设只保存默认音色和角色绑定（含特殊形态）。</small>
+<small>音色库独立于音声预设；预设只保存角色绑定（含特殊形态）。</small>
 </details>
 <details open><summary>音声预设</summary>
 <label>预设名称<input id="fa-preset-name" class="text_pole" placeholder="例如：日常角色包"></label>
 <label>选择预设<select id="fa-preset-select"><option value="">选择预设…</option></select></label>
 <div class="fa-row"><button id="fa-preset-apply">应用预设</button><button id="fa-preset-save">保存为预设</button><button id="fa-preset-rename">重命名</button><button id="fa-preset-delete">删除预设</button></div>
 <div class="fa-row"><button id="fa-preset-export">导出预设</button><button id="fa-preset-import">导入预设</button><input id="fa-preset-import-file" type="file" accept="application/json,.json" hidden></div>
-<small>音声预设只包含默认音色和全部角色绑定（含特殊形态）；应用会覆盖当前角色音色并停止队列。连接、语言、屏蔽名单不随预设变化。</small>
+<small>音声预设只包含全部角色绑定（含特殊形态）；应用会覆盖当前角色音色并停止队列。连接、语言、屏蔽名单不随预设变化。</small>
 </details>
 <details><summary>合成进度 / 已生成语音 <span class="fa-version">本地保存</span></summary>
 <div id="fa-progress-summary" role="status">尚无合成任务</div><progress id="fa-progress-bar" max="1" value="0"></progress>
@@ -158,6 +157,7 @@ async function api(action,input={},signal,update) {
     if(action==='library/limit')return browserStore.setLimit(input.maxFiles);
     if(action==='audio'){
         const blob=await browserStore.read(input.id);
+        if(!blob) cache.forget(input.id);
         if(!blob) for(const t of generator.tasks) if(t.item.assetId===input.id)t.status='canceled';
         if(!blob)throw Error('音频已清理；请点击对应对白重新生成');
         return blob;
@@ -165,6 +165,7 @@ async function api(action,input={},signal,update) {
     throw Error('不支持的本地操作');
 }
 const recentAudio = new Map();
+const cache=new SpeechCache(browserStore,()=>inline?.schedule(),e=>log("WARN",e.message));
 const generator = new SynthesisQueue({synthesize:synthesizeRaw, changed:renderProgress});
 function renderProgress() {
     const tasks = generator.tasks;
@@ -175,7 +176,7 @@ function renderProgress() {
     $('progress-bar').max=Math.max(1,tasks.length); $('progress-bar').value=counts.ready+counts.failed+counts.canceled;
     const rows=tasks.slice(-100).map(t=>{
         const row=document.createElement('div');row.className='fa-job';
-        const title=document.createElement('span');title.textContent=(t.item.speaker||'默认')+' · 第 '+((t.item.block||0)+1)+' 段';
+        const title=document.createElement('span');title.textContent=(t.item.speaker||'试听')+' · 第 '+((t.item.block||0)+1)+' 段';
         const state=document.createElement('small');
         const labels={queued:'等待请求',requesting:'等待 API 响应',receiving:'接收音频',saving:'保存音频',ready:t.cacheSource==='disk'?'本地命中':'音频就绪',failed:'失败',canceled:'已取消'};
         const elapsed=t.startedAt?Math.max(0,Math.round(((t.finishedAt||Date.now())-t.startedAt)/1000)):0;
@@ -191,8 +192,8 @@ const progressTimer=setInterval(()=>{if(generator.running)renderProgress();},100
 const queue = new SpeechQueue({
     audio: $('audio'), log,
     changed(q) {
-        $('status').textContent = q.error || (q.running ? `角色：${q.current?.speaker || '默认'} · 剩余 ${q.items.length} 句${q.paused ? ' · 已暂停' : ''}` : '就绪 / 队列结束');
-        $('preview-default').textContent=q.running && q.current?.preview && q.current.previewContext === 'default'?'停止试听':'试听默认音色';
+        $('status').textContent = q.error || (q.running ? `角色：${q.current?.speaker || '试听'} · 剩余 ${q.items.length} 句${q.paused ? ' · 已暂停' : ''}` : '就绪 / 队列结束');
+
         inline?.schedule();
     },
     async synthesize(item, signal) {
@@ -202,27 +203,22 @@ const queue = new SpeechQueue({
         return generator.take(item.task, signal);
     },
 });
-click('preview-default',()=>{
-    if(queue.running && queue.current?.preview && queue.current.previewContext === 'default'){queue.stop();return;}
-    const item=defaultVoicePreview(settings);queue.stop();queue.enqueue([item]);
-});
 async function synthesizeRaw(item, signal, update) {
         if (isBlocked(item.speaker, settings)) throw new Error('该角色已屏蔽，不会向 API 发送对白');
-        
-        // Message identities are persisted only when audio is requested, not during rendering.
-        if (item.messageRef) {
-            const c = ctx();
-            if (!c.chat.includes(item.messageRef)) throw new Error('消息已切换，取消生成');
-            const needsSave = !c.chatMetadata.fish_dialogue_chat_id || !item.messageRef.extra?.fish_dialogue?.id;
-            c.chatMetadata.fish_dialogue_chat_id ||= (globalThis.crypto?.randomUUID?.() || c.uuidv4());
-            item.messageRef.extra ||= {};
-            item.messageRef.extra.fish_dialogue ||= {};
-            item.messageRef.extra.fish_dialogue.id ||= (globalThis.crypto?.randomUUID?.() || c.uuidv4());
-            item.messageRef.extra.fish_dialogue.language ||= item.language;
-            const revision = await digest(item.messageRef.mes);
-            item.link = { chat: c.chatMetadata.fish_dialogue_chat_id, message: item.messageRef.extra.fish_dialogue.id, revision, block: item.block };
-            if (needsSave) await c.saveChat();
-            if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
+
+        if(!item.preview) {
+            const allowed=()=>item.voice && resolveVoice(item,settings).voice===item.voice && !isBlocked(item.speaker,settings);
+            if(!allowed())throw Error('角色未绑定或绑定已改变');
+            const cached=await cache.probe(item).promise;
+            signal.throwIfAborted();
+            if(cached) {
+                const file=await browserStore.read(cached);
+                signal.throwIfAborted();
+                if(file){item.assetId=cached;update({cacheSource:'disk'});return file;}
+                cache.forget(cached);
+            }
+            if(!allowed())throw Error('角色未绑定或绑定已改变');
+            item.link={block:item.block};
         }
         const payload = { text: item.text, speaker: item.speaker, language: item.language, voice: item.voice,
             model: item.model, baseUrl: item.baseUrl, directFetch: item.directFetch, link: item.link, persist: true, jobId: globalThis.crypto?.randomUUID?.() || ctx().uuidv4() };
@@ -233,6 +229,7 @@ async function synthesizeRaw(item, signal, update) {
         update({cacheSource:payload.cacheSource});
         item.assetId = payload.assetId;
         if (item.uiKey && !signal.aborted) {
+            cache.remember(item,item.assetId);
             recentAudio.set(item.assetId,blob);
             let size=0;
             for(const [id,data] of [...recentAudio].reverse()) {
@@ -254,13 +251,6 @@ function source() {
     if (!Number.isInteger(id) || !message || message.is_user || message.is_system) throw new Error('没有可播放的 AI 消息');
     return { id, message };
 }
-async function digest(text) {
-    if (globalThis.crypto?.subtle) return [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))].map(x => x.toString(16).padStart(2, '0')).join('');
-    // LAN HTTP can lack WebCrypto. This is only a revision hint; the server hashes exact speech and identity.
-    let a = 2166136261, b = 5381;
-    for (const ch of String(text)) { a = Math.imul(a ^ ch.codePointAt(0), 16777619); b = Math.imul(b, 33) ^ ch.codePointAt(0); }
-    return `local-${(a >>> 0).toString(16)}-${(b >>> 0).toString(16)}-${text.length}`;
-}
 function parsed(text, speaker, language = settings.language) {
     const result = extract(text, { ...settings, language, speaker });
     result.warnings.forEach(w => log('WARN', w));
@@ -269,175 +259,33 @@ function parsed(text, speaker, language = settings.language) {
     if (allowed.length !== result.segments.length) log('INFO', `角色屏蔽：跳过 ${result.segments.length - allowed.length} 段，不发送 API`);
     return allowed;
 }
-function warnUnboundVoice(speaker) {
-    const name = String(speaker || '').trim();
-    if (!name) return;
-    const key = normalizeSpeakerName(name);
-    if (voiceWarned.has(key)) return;
-    if (voiceWarned.size > 200) voiceWarned.clear();
-    voiceWarned.set(key, true);
-    log('WARN', `角色【${name}】未匹配到专属音色，将使用默认音色`);
-}
-function hasBoundVoice(speaker) {
-    const name = String(speaker || '').trim();
-    if (!name) return true;
-    const matched = resolveVoice({ speaker: name, language: settings.language, text: '' }, settings).matched;
-    return matched === 'exact' || matched === 'base' || matched === 'form';
-}
-function buildVoiceProfile(speaker) {
-    const { baseSpeaker, form } = parseSpeakerAndForm(speaker);
-    const name = baseSpeaker || String(speaker || '').trim();
-    const characters = ctx().characters || [];
-    const character = characters.find(x => x && normalizeSpeakerName(x.name) === normalizeSpeakerName(name));
-    const parts = [];
-    if (character) {
-        for (const key of ['description', 'personality', 'scenario', 'creator_notes', 'system_prompt', 'post_history_instructions']) {
-            const value = character[key];
-            if (typeof value === 'string' && value.trim()) parts.push(value.trim());
-        }
-    }
-    if (form) parts.push(form);
-    return { name, form, text: parts.join(' ') };
-}
-function rowSetVoice(voices, key, voiceId) {
-    const current = voices[key];
-    if (typeof current === 'string') {
-        if (current.trim()) return false;
-        voices[key] = voiceId;
-        return true;
-    }
-    const row = current && typeof current === 'object' ? { ...current, default: current.default || '' } : { default: '' };
-    if (String(row.default || '').trim()) return false;
-    row.default = voiceId;
-    voices[key] = row;
-    return true;
-}
-function fillAutoVoiceBinding(speaker, voiceId) {
-    const voices = settings.voices || (settings.voices = {});
-    const raw = String(speaker || '').trim();
-    const { baseSpeaker, form } = parseSpeakerAndForm(raw);
-    const key = baseSpeaker || raw;
-    const exactKey = form ? findVoiceKey(raw, voices) : undefined;
-    if (exactKey !== undefined) return rowSetVoice(voices, exactKey, voiceId);
-    const baseKey = findVoiceKey(key, voices);
-    if (baseKey !== undefined) return rowSetVoice(voices, baseKey, voiceId);
-    voices[key] = voiceId;
-    return true;
-}
-function applyAutoBindToUi(speaker, voiceId) {
-    const { baseSpeaker } = parseSpeakerAndForm(speaker);
-    const candidates = [...new Set([String(speaker || '').trim(), baseSpeaker])].filter(Boolean);
-    for (const candidate of candidates) {
-        const target = normalizeSpeakerName(candidate);
-        for (const card of $('voices').children) {
-            const first = card.querySelector('.fa-voice-header input');
-            if (!first || normalizeSpeakerName(first.value.trim()) !== target) continue;
-            const inputs = card.querySelectorAll('.fa-voice-header input');
-            if (inputs[1]) inputs[1].value = voiceId;
-            return;
-        }
-    }
-    addVoice(baseSpeaker || String(speaker || '').trim(), voiceId);
-}
-function tryAutoBindVoice(speaker) {
-    if (!settings.autoVoice) return false;
-    const raw = String(speaker || '').trim();
-    if (!raw) return false;
-    const canonical = normalizeSpeakerName(raw);
-    if (autoVoiceMissed.has(canonical)) return false;
-    if (hasBoundVoice(raw)) return false;
-    const library = (settings.voiceLibrary || []).filter(e => String(e?.id || '').trim());
-    if (!library.length) {
-        if (!autoVoiceEmptyLogged) {
-            autoVoiceEmptyLogged = true;
-            log('WARN', '自动音色已开启，但音色库为空，暂不补配。');
-        }
-        return false;
-    }
-    const language = settings.language === 'orig' ? 'zh' : settings.language;
-    const profile = buildVoiceProfile(raw);
-    const best = pickAutoVoice(profile, library, language, 6);
-    if (!best) {
-        autoVoiceMissed.add(canonical);
-        log('WARN', `自动音色：角色【${raw}】未在音色库找到足够匹配，暂不绑定`);
-        return false;
-    }
-    if (!fillAutoVoiceBinding(raw, best.entry.id)) return false;
-    applyAutoBindToUi(raw, best.entry.id);
-    autoVoiceMissed.delete(canonical);
-    voiceWarned.delete(canonical);
-    log('INFO', `自动音色：已为角色【${raw}】绑定【${formatLibraryLabel(best.entry)}】`);
-    return true;
-}
-function autoBindSegments(segments) {
-    let changed = false;
-    for (const segment of segments || []) {
-        if (segment?.speaker && tryAutoBindVoice(segment.speaker)) changed = true;
-    }
-    if (changed) syncVoices({ stop: false });
-}
 function chatSpeakers() {
     const names = new Set();
     for (const message of ctx().chat || []) {
-        if (!message || message.is_system) continue;
-        const records = dialogueRecords(message.mes || '', { ...settings, speaker: message.name || ctx().name2 });
+        if (!message || message.is_user || message.is_system) continue;
+        let records;
+        try { records=dialogueRecords(message.mes || '',{...settings,speaker:message.name||ctx().name2}); } catch { continue; }
         for (const record of records) {
-            if (message.is_user && record.protocol === 'plain') continue;
+
             if (record.speaker) names.add(String(record.speaker).trim());
         }
     }
     return [...names].filter(Boolean);
-}
-function runAutoBind() {
-    if (!settings.autoVoice) return;
-    if (!(settings.voiceLibrary || []).some(e => String(e?.id || '').trim())) {
-        if (!autoVoiceEmptyLogged) {
-            autoVoiceEmptyLogged = true;
-            log('WARN', '自动音色已开启，但音色库为空，暂不补配。');
-        }
-        return;
-    }
-    autoBindSegments(chatSpeakers().map(speaker => ({ speaker })));
-}
-function scheduleAutoBind(delay = 150) {
-    if (!settings.autoVoice) return;
-    clearTimeout(autoBindTimer);
-    autoBindTimer = setTimeout(() => { autoBindTimer = 0; runAutoBind(); }, delay);
-}
-function enqueue(segments, replace = false, eager = false) {
-    const allowed = segments.filter(s => !isBlocked(s.speaker, settings));
-    autoBindSegments(allowed);
-    const items = allowed.map(s => {
-        const resolved = resolveVoice(s, settings);
-        if (resolved.matched === 'default' || resolved.matched === 'none') warnUnboundVoice(s.speaker);
-        return { ...s, voice: resolved.voice, model: settings.model, baseUrl: settings.baseUrl, directFetch: settings.directFetch };
-    });
-    if (items.some(x => !x.voice)) throw new Error('有角色未绑定音色，且没有默认音色；请先填写音色 ID');
-    if (!items.length) return;
-    if (queue.items.length + items.length > 100 && !replace) throw new Error('等待队列超过 100 句，请先播放或停止');
-    if (replace) queue.stop();
-    if (eager) for (const item of items) item.task = generator.submit(item);
-    queue.enqueue(items);
 }
 function bind(id, name, checkbox = false) {
     $(id)[checkbox ? 'checked' : 'value'] = settings[name];
     $(id).addEventListener(checkbox ? 'change' : 'input', () => {
         const value = checkbox ? $(id).checked : $(id).value.trim();
         settings[name] = value; save();
-        if (['baseUrl', 'directFetch', 'model', 'defaultVoice'].includes(name)) { stopAll(); if (name === 'defaultVoice') voiceWarned.clear(); }
-        if (name === 'auto' && !value) stopAll();
-        if (name === 'autoVoice') {
-            if (value) { autoVoiceMissed.clear(); autoVoiceEmptyLogged = false; scheduleAutoBind(100); }
-            else clearTimeout(autoBindTimer);
-        }
+        if (['baseUrl','directFetch','model'].includes(name)) stopAll();
         if (name === 'blockEnabled' || name === 'blockedNames' || name === 'fallback') { stopAll(); inline?.schedule(); }
     });
 }
-bind('auto', 'auto', true); bind('fallback', 'fallback', true);
+bind('fallback', 'fallback', true);
 bind('block-enabled', 'blockEnabled', true); bind('block-names', 'blockedNames');
-bind('auto-voice', 'autoVoice', true);
+
 if (typeof settings.model !== 'string' || !settings.model.trim()) { settings.model=DEFAULTS.model; save(); }
-bind('direct-fetch', 'directFetch', true); bind('base', 'baseUrl'); bind('model', 'model'); bind('book', 'book'); bind('default', 'defaultVoice');
+bind('direct-fetch', 'directFetch', true); bind('base', 'baseUrl'); bind('model', 'model'); bind('book', 'book');
 const VOICE_CATEGORY_KEYS = Object.freeze(['zh', 'ja', 'en']);
 const VOICE_CATEGORY_LABELS = Object.freeze({ zh: '中文', ja: '日语', en: '英语' });
 const VOICE_CATEGORY_BY_LABEL = Object.freeze({ 中文: 'zh', 日语: 'ja', 英语: 'en' });
@@ -451,7 +299,7 @@ function normalizeLibraryEntry(entry) {
     return id && name ? { id, name, category, sub, desc } : null;
 }
 function sortVoiceLibrary(list) {
-    return [...list].sort((a, b) => (VOICE_CATEGORY_KEYS.indexOf(a.category) - VOICE_CATEGORY_KEYS.indexOf(b.category))
+    return [...list].map(normalizeLibraryEntry).filter(Boolean).sort((a, b) => (VOICE_CATEGORY_KEYS.indexOf(a.category) - VOICE_CATEGORY_KEYS.indexOf(b.category))
         || a.sub.localeCompare(b.sub, 'zh') || a.name.localeCompare(b.name, 'zh') || a.id.localeCompare(b.id));
 }
 function formatLibraryLabel(entry) {
@@ -559,7 +407,7 @@ function addLibraryRow(entry = {}) {
     const descInput = document.createElement('input'); descInput.className = 'text_pole fa-lib-desc'; descInput.placeholder = '描述 / 标签（如：清冷御姐）'; descInput.value = entry.desc || '';
     const idInput = document.createElement('input'); idInput.className = 'text_pole fa-lib-id'; idInput.placeholder = '音色 ID'; idInput.value = entry.id || '';
     const previewBtn = document.createElement('button'); previewBtn.className = 'menu_button'; previewBtn.textContent = '试听';
-    const defaultBtn = document.createElement('button'); defaultBtn.className = 'menu_button'; defaultBtn.textContent = '设为默认';
+
     const deleteBtn = document.createElement('button'); deleteBtn.className = 'menu_button'; deleteBtn.textContent = '×'; deleteBtn.title = '删除此音色';
     for (const el of [categorySelect, subInput, nameInput, descInput, idInput]) {
         el.addEventListener('input', scheduleLibrarySync);
@@ -576,19 +424,8 @@ function addLibraryRow(entry = {}) {
             }, settings)]);
         } catch (e) { log('ERROR', e.message); }
     };
-    defaultBtn.onclick = () => {
-        const itemEntry = readLibraryRow(row);
-        if (!itemEntry) throw new Error('请先填写完整的音色 ID 和名称');
-        stopAll();
-        settings.defaultVoice = itemEntry.id;
-        voiceWarned.clear();
-        save();
-        $('default').value = itemEntry.id;
-        refreshVoicePickers();
-        log('INFO', `已把音色库【${formatLibraryLabel(itemEntry)}】设为默认音色`);
-    };
     deleteBtn.onclick = () => { row.remove(); syncLibrary(); };
-    row.append(categorySelect, subInput, nameInput, descInput, idInput, previewBtn, defaultBtn, deleteBtn);
+    row.append(categorySelect, subInput, nameInput, descInput, idInput, previewBtn, deleteBtn);
     $('library-rows').append(row);
     return row;
 }
@@ -601,7 +438,7 @@ function syncLibrary() {
     settings.voiceLibrary = sortVoiceLibrary(list);
     save();
     refreshVoicePickers();
-    autoVoiceMissed.clear(); autoVoiceEmptyLogged = false; scheduleAutoBind(200);
+
 }
 function scheduleLibrarySync() {
     clearTimeout(librarySyncTimer);
@@ -646,7 +483,7 @@ async function applyVoiceLibraryMerge(incoming, note = '') {
     save(); renderLibrary();
     return true;
 }
-attachVoicePicker($('default'));
+
 renderLibrary();
 $('voice-preview-mode').value = settings.voicePreviewMode;
 $('voice-preview-mode').addEventListener('change', () => {
@@ -739,21 +576,17 @@ function collectVoices(strict = false) {
 }
 function syncVoices({ strict = false, stop = false } = {}) {
     const voices = collectVoices(strict);
-    settings.voices = voices; inline?.schedule(); save(); voiceWarned.clear();
-    if (stop) stopAll();
+    settings.voices = voices; inline?.schedule(); save();
+    if (stop || generator.running || queue.running) stopAll();
     return voices;
 }
-let voiceSyncTimer = 0;
-function scheduleVoiceSync() {
-    clearTimeout(voiceSyncTimer);
-    voiceSyncTimer = setTimeout(() => { voiceSyncTimer = 0; syncVoices({ stop: false }); }, 400);
-}
+function scheduleVoiceSync() { syncVoices(); }
 function addVoice(name = '', voiceData = '') {
     const card = document.createElement('div'); card.className = 'fa-voice-card';
     const header = document.createElement('div'); header.className = 'fa-voice-header';
     const nameInput = document.createElement('input'); nameInput.className = 'text_pole'; nameInput.placeholder = '角色名（如：爱丽丝）'; nameInput.value = name;
     const defVoice = typeof voiceData === 'string' ? voiceData : (voiceData?.default || '');
-    const voiceInput = document.createElement('input'); voiceInput.className = 'text_pole'; voiceInput.placeholder = '默认音色 ID'; voiceInput.value = defVoice;
+    const voiceInput = document.createElement('input'); voiceInput.className = 'text_pole'; voiceInput.placeholder = '角色音色 ID'; voiceInput.value = defVoice;
     const removeCard = document.createElement('button'); removeCard.className = 'menu_button'; removeCard.textContent = '删除角色';
     nameInput.addEventListener('input', scheduleVoiceSync);
     voiceInput.addEventListener('input', scheduleVoiceSync);
@@ -824,7 +657,6 @@ function addVoice(name = '', voiceData = '') {
     $('voices').append(card);
 }
 function renderVoices() {
-    clearTimeout(voiceSyncTimer); voiceSyncTimer = 0;
     $('voices').replaceChildren();
     for (const [name, voiceData] of Object.entries(settings.voices || {})) addVoice(name, voiceData);
 }
@@ -856,7 +688,7 @@ function normalizePreset(source, fallbackName = '') {
     const name = String(source.name || fallbackName || '').trim();
     if (!name) return null;
     const voices = source.voices && typeof source.voices === 'object' && !Array.isArray(source.voices) ? source.voices : {};
-    return { name, defaultVoice: typeof source.defaultVoice === 'string' ? source.defaultVoice.trim() : '', voices, updatedAt: Number(source.updatedAt) || Date.now() };
+    return { name, voices, updatedAt: Number(source.updatedAt) || Date.now() };
 }
 function setVoicePreset(name, preset) {
     Object.defineProperty(settings.voicePresets, name, { value: preset, enumerable: true, writable: true, configurable: true });
@@ -867,24 +699,24 @@ click('preset-save', () => {
     if (!name) throw new Error('请先填写预设名称');
     const voices = collectVoices(true);
     const existed = Object.hasOwn(settings.voicePresets, name);
-    setVoicePreset(name, { name, defaultVoice: $('default').value.trim(), voices, updatedAt: Date.now() });
+    setVoicePreset(name, { name, voices, updatedAt: Date.now() });
     settings.currentVoicePreset = name;
     save(); renderPresetSelect(name);
-    log('INFO', `${existed ? '音声预设已覆盖' : '已保存音声预设'}【${name}】：默认音色 + ${Object.keys(voices).length} 个角色绑定`);
+    log('INFO', `${existed ? '音声预设已覆盖' : '已保存音声预设'}【${name}】：${Object.keys(voices).length} 个角色绑定`);
 });
 click('preset-apply', () => {
     const name = $('preset-select').value;
     const preset = settings.voicePresets[name];
     if (!preset) throw new Error('请先选择要应用的音声预设');
     stopAll();
-    settings.defaultVoice = preset.defaultVoice || '';
+
     settings.voices = structuredClone(preset.voices || {});
     settings.currentVoicePreset = name;
-    voiceWarned.clear();
+
     save();
-    $('default').value = settings.defaultVoice;
+
     renderVoices(); renderPresetSelect(name); inline?.schedule();
-    log('INFO', `已应用音声预设【${name}】：默认音色 + ${Object.keys(settings.voices).length} 个角色绑定`);
+    log('INFO', `已应用音声预设【${name}】：${Object.keys(settings.voices).length} 个角色绑定`);
 });
 click('preset-rename', () => {
     const old = $('preset-select').value;
@@ -963,18 +795,24 @@ $('preset-import-file').addEventListener('change', async () => {
         log('ERROR', e.message || '导入音声预设失败');
     }
 });
+function dialogueItem(s) {
+    const voice=resolveVoice(s,settings).voice;
+    return {...s,voice,model:settings.model,baseUrl:settings.baseUrl,directFetch:settings.directFetch};
+}
 function generateMessage(message) {
     const id=ctx().chat.indexOf(message);
     const segments=parsed(message.mes,message.name || ctx().name2,message.extra?.fish_dialogue?.language || settings.language);
-    autoBindSegments(segments);
-    const items=segments.map(s=>{
-            const resolved=resolveVoice(s,settings);
-            if (resolved.matched === 'default' || resolved.matched === 'none') warnUnboundVoice(s.speaker);
-            return {...s,messageRef:message,uiKey:id+':'+s.block,voice:resolved.voice,model:settings.model,baseUrl:settings.baseUrl,directFetch:settings.directFetch};
-        });
-    if(items.some(x=>!x.voice)) throw new Error('请先填写默认音色或角色音色 ID');
-    for(const item of items) generator.submit(item,{retainAudio:false});
+    let submitted=0, skipped=0;
+    for(const segment of segments) {
+        const item=dialogueItem(segment);
+        if(!item.voice){skipped++;continue;}
+        if(cache.probe(item).id)continue;
+        generator.submit({...item,uiKey:id+':'+item.block},{retainAudio:false});
+        submitted++;
+    }
+    $('status').textContent='提交 '+submitted+' 句，跳过未绑定角色 '+skipped+' 句';
 }
+
 click('latest',()=>generateMessage(source().message));
 $('audio').addEventListener('play',()=>{queue.paused=false;});
 async function world() { return worldModule ||= await import('/scripts/world-info.js'); }
@@ -1059,21 +897,28 @@ click('limit-save', async () => {
 });
 
 function progress(key,b) {
-    const message=ctx().chat[Number(key.split(':')[0])];
-    const voice=resolveVoice(b,settings).voice;
-    return generator.tasks.findLast(t=>t.item.uiKey===key && t.item.messageRef===message &&
-        t.item.voice===voice && t.item.model===settings.model && t.item.baseUrl===settings.baseUrl &&
-        t.item.text===b.text && t.item.language===b.tag && t.item.speaker===b.speaker && t.key===generator.key(t.item));
+    const segment=segmentFromBlock(b,settings.language);
+    if(!segment)return null;
+    const item=dialogueItem(segment);
+    if(!item.voice)return {status:'unbound'};
+    const taskKey=generator.key(item);
+    const task=generator.tasks.findLast(t=>t.key===taskKey);
+    if(task && ['queued','requesting','receiving','saving'].includes(task.status))return task;
+    let cached;
+    try { cached=cache.probe(item); } catch { return null; }
+    if(cached.pending)return {status:'checking'};
+    if(cached.id)return {status:'ready',item:{assetId:cached.id}};
+    return task?.status==='ready'?null:task;
 }
+
 inline = installInline({ context: ctx, settings, log, progress, pause: () => queue.pause(), resume: () => queue.resume(),
     current: () => ({ uiKey: queue.current?.uiKey, running: queue.running, paused: queue.paused, phase: queue.phase }),
     play(id, ordinal, b) {
-        const message = ctx().chat[id], uiKey=id+':'+ordinal;
+        const uiKey=id+':'+ordinal;
         const segment = segmentFromBlock(b, settings.language);
         if (!segment || isBlocked(segment.speaker, settings)) return;
-        autoBindSegments([segment]);
-        const voice=resolveVoice(segment,settings).voice;
-        if(!voice) throw Error('请先打开 Fish，填写默认音色或角色音色 ID');
+        const item=dialogueItem(segment);
+        if(!item.voice)return;
         const task=progress(uiKey,b);
         if(task?.status==='ready'){
             const libraryId=task.item.assetId;
@@ -1082,37 +927,57 @@ inline = installInline({ context: ctx, settings, log, progress, pause: () => que
             return;
         }
         if(task && !['failed','canceled'].includes(task.status)) return;
-        generator.submit({...segment,voice,uiKey,messageRef:message,model:settings.model,
-            baseUrl:settings.baseUrl,directFetch:settings.directFetch},{retainAudio:false});
+        generator.submit({...item,uiKey},{retainAudio:false});
     },
 });
-installPanel({root,settings,$,stopAll,attachVoicePicker});
-
-
-const c = ctx();
-let generationLanguage = settings.language;
-if (c.eventTypes.GENERATION_STARTED) c.eventSource.on(c.eventTypes.GENERATION_STARTED, () => { generationLanguage = settings.language; });
-c.eventSource.on(c.eventTypes.CHARACTER_MESSAGE_RENDERED, async (id, type) => {
-    const message = ctx().chat[id];
-    if (!message || message.is_user || message.is_system) return;
-    if (type !== 'first_message' && type !== 'quiet' && blocks(message.mes).some(b => b.paired)) {
-        message.extra ||= {}; message.extra.fish_dialogue ||= {};
-        message.extra.fish_dialogue.language = generationLanguage;
-        try { await ctx().saveChat(); } catch { log('WARN', '消息语言元数据保存失败'); }
-    }
-    inline.schedule();
-    scheduleAutoBind(120);
-    if (!settings.auto || type === 'first_message' || type === 'quiet') return;
-    const fingerprint = JSON.stringify([message.swipe_id, message.mes, settings.language]);
-    if (seen.get(id) === fingerprint) return;
-    seen.set(id, fingerprint); if (seen.size > 100) seen.delete(seen.keys().next().value);
-    try { generateMessage(message); } catch (e) { log('ERROR', e.message); }
-});
-for (const event of ['CHAT_CHANGED', 'MESSAGE_SWIPED', 'MESSAGE_DELETED', 'MESSAGE_EDITED', 'MESSAGE_UPDATED']) {
-    if (c.eventTypes[event]) c.eventSource.on(c.eventTypes[event], () => { stopAll(); seen.clear(); inline.schedule(); scheduleAutoBind(200); });
+function bindRole(name,voice) {
+    if(!name || !voice)throw Error('请输入角色名和音色 ID');
+    const voices=collectVoices(true);
+    const key=findVoiceKey(name,voices) ?? name;
+    const existing=voices[key];
+    voices[key]=existing && typeof existing==='object'?{...existing,default:voice}:voice;
+    stopAll();
+    settings.voices=voices;
+    renderVoices();save();inline.schedule();
+    $('status').textContent='已绑定角色 · '+key;
 }
-for (const event of ['MORE_MESSAGES_LOADED', 'CHAT_LOADED', 'APP_READY']) if (c.eventTypes[event]) c.eventSource.on(c.eventTypes[event], () => { inline.schedule(); scheduleAutoBind(200); });
+installPanel({root,settings,$,stopAll,attachVoicePicker,bindRole,chatSpeakers,log});
+
+const c=ctx();
+for (const event of ['CHAT_CHANGED','MESSAGE_DELETED','MESSAGE_SWIPED','MESSAGE_EDITED','MESSAGE_UPDATED',
+    'CHARACTER_MESSAGE_RENDERED','MORE_MESSAGES_LOADED','CHAT_LOADED','APP_READY']) {
+    if(c.eventTypes[event]) c.eventSource.on(c.eventTypes[event],()=>{
+        if(['CHAT_CHANGED','MESSAGE_DELETED','MESSAGE_SWIPED'].includes(event)){
+            stopAll();
+            cache.results.clear();
+        } else if((generator.running || queue.running) && ['MESSAGE_EDITED','MESSAGE_UPDATED'].includes(event)) {
+            // Image injection or a narration edit must not cancel unrelated lines.
+            const live=new Set();
+            for(const message of ctx().chat) {
+                if(!message || message.is_user || message.is_system)continue;
+                let records;
+                try { records=dialogueRecords(message.mes,{...settings,speaker:message.name||ctx().name2}); } catch { continue; }
+                for(const b of records){
+                    const s=segmentFromBlock(b,settings.language);
+                    if(s)live.add(generator.key(dialogueItem(s)));
+                }
+            }
+            if(queue.current?.uiKey && queue.running) {
+                const [index,block]=queue.current.uiKey.split(':').map(Number);
+                const msg=ctx().chat[index];
+                let current;
+                try { current=dialogueRecords(msg?.mes,{...settings,speaker:msg?.name||ctx().name2})[block]; } catch {}
+                if(current?.speaker!==queue.current.speaker || current?.tag!==queue.current.language || current?.text!==queue.current.text)queue.stop();
+            }
+            for(const task of generator.tasks) {
+                if(task.item.uiKey && ['queued','requesting','receiving','saving'].includes(task.status) && !live.has(task.key))
+                    generator.cancelTask(task);
+            }
+        }
+        inline.schedule();
+    });
+}
+
 $('audio').addEventListener('pause', () => inline.schedule());
 window.addEventListener('pagehide', event => { if(event.persisted){queue.stop();return;} stopAll(); clearInterval(progressTimer); inline.disconnect(); apiKey = ''; });
-log('INFO', '1.8.1 已加载；请点“升级世界书”和“添加正则”，启用 Talk-Emo 协议。');
-
+log('INFO', '1.9.0 已加载；请点“升级世界书”和“添加正则”，启用 Talk-Emo 协议。');
