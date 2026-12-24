@@ -43,7 +43,7 @@ const voicePickers = new Set();
 let librarySyncTimer = 0;
 const root = document.createElement('section'); root.id = 'fish-dialogue';
 root.innerHTML = `
-<div class="inline-drawer"><div class="inline-drawer-toggle inline-drawer-header" role="button" tabindex="0"><b>Fish 对话音声</b><div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div></div><div class="inline-drawer-content"><small>版本 2.0.0</small>
+<div class="inline-drawer"><div class="inline-drawer-toggle inline-drawer-header" role="button" tabindex="0"><b>Fish 对话音声</b><div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div></div><div class="inline-drawer-content"><small>版本 2.0.1</small>
 <div class="fa-status" id="fa-status">就绪</div>
 <div class="fa-row"><button id="fa-latest">聊天序号音频生成</button></div>
 <label>聊天文本序号（留空为最新回复）<input id="fa-message" type="number" min="0" class="text_pole"></label>
@@ -193,6 +193,13 @@ const progressTimer=setInterval(()=>{if(generator.running)renderProgress();},100
 const queue = new SpeechQueue({
     audio: $('audio'), log,
     changed(q) {
+        const audition = $('audition');
+        if (audition) {
+            const active = isAuditioning(q);
+            $('audition-id').readOnly = active;
+            audition.textContent = !active ? '试听' : q.paused ? '继续试听' :
+                q.phase === 'generating' ? '停止等待' : '停止试听';
+        }
         $('status').textContent = q.error || (q.running ? `角色：${q.current?.speaker || '试听'} · 剩余 ${q.items.length} 句${q.paused ? ' · 已暂停' : ''}` : '就绪 / 队列结束');
 
         inline?.schedule();
@@ -950,6 +957,24 @@ function bindRole(name,voice) {
 }
 installPanel({root,settings,$,stopAll,attachVoicePicker,bindRole,chatSpeakers,log,save});
 
+function isAuditioning(q) {
+    return q.running && q.current?.previewContext === 'manual';
+}
+click('audition', async () => {
+    if (isAuditioning(queue)) {
+        if (queue.paused) await queue.resume();
+        else queue.stop();
+        return;
+    }
+    const item = voicePreview({
+        voice: $('audition-id').value,
+        language: settings.language === 'ja-asmr' ? 'ja' : settings.language,
+        previewContext: 'manual',
+    }, settings);
+    queue.stop();
+    queue.enqueue([item]);
+});
+
 const c=ctx();
 for (const event of ['CHAT_CHANGED','MESSAGE_DELETED','MESSAGE_SWIPED','MESSAGE_EDITED','MESSAGE_UPDATED',
     'CHARACTER_MESSAGE_RENDERED','MORE_MESSAGES_LOADED','CHAT_LOADED','APP_READY']) {
@@ -987,4 +1012,4 @@ for (const event of ['CHAT_CHANGED','MESSAGE_DELETED','MESSAGE_SWIPED','MESSAGE_
 
 $('audio').addEventListener('pause', () => inline.schedule());
 window.addEventListener('pagehide', event => { if(event.persisted){queue.stop();return;} stopAll(); clearInterval(progressTimer); inline.disconnect(); apiKey = ''; });
-log('INFO', '2.0.0 已加载；请点“升级世界书”和“添加正则”，启用 Talk-Emo 协议。');
+log('INFO', '2.0.1 已加载；请点“升级世界书”和“添加正则”，启用 Talk-Emo 协议。');

@@ -72,7 +72,7 @@
 #fish-sheet input[type=checkbox]:after{display:none}
 #fish-sheet :is(.fa-row,.fa-form-actions,.fa-form-row,.fa-lib-row,.fa-library-item){display:flex;gap:7px;align-items:center;flex-wrap:wrap;margin:9px 0}
 #fish-sheet details>button{margin:4px 6px 4px 0}
-#fish-sheet :is(#fa-key-save,#fa-apply-language,[data-bind],[data-action=latest],#fa-save-voices){background:var(--bold);color:var(--paper)}
+#fish-sheet :is(#fa-audition,#fa-key-save,#fa-apply-language,[data-bind],[data-action=latest],#fa-save-voices){background:var(--bold);color:var(--paper)}
 #fish-sheet :is(.fa-job,.fa-lib-row,.fa-library-item){border-top:1px solid var(--hair);padding:10px 0;overflow-wrap:anywhere}
 #fish-sheet :is(.fa-lib-row,.fa-form-row) :is(input,.fa-voice-picker,select){flex:1 1 120px}
 #fish-sheet #fa-progress-bar{width:100%;accent-color:var(--accent)}

@@ -20,7 +20,7 @@ export function installPanel({root,settings,$,stopAll,attachVoicePicker,bindRole
             <button type="button" data-theme-toggle aria-label="选择主题" aria-expanded="false">${icon('stars')}</button>
             <button type="button" data-close aria-label="关闭">${icon('close')}</button>
         </header>
-        <div class="nc-title"><b></b><span>v2.0.0</span></div>
+        <div class="nc-title"><b></b><span>v2.0.1</span></div>
         <div class="nc-chooser" hidden></div>
         <div class="nc-main"></div>
         <nav aria-label="功能导航">${tabs.map(([glyph,label,title])=>'<button type="button" aria-label="'+title+'">'+icon(glyph)+'<span>'+label+'</span></button>').join('')}</nav>`;
@@ -109,6 +109,11 @@ export function installPanel({root,settings,$,stopAll,attachVoicePicker,bindRole
     progress.querySelector('summary').textContent='合成进度与音频库';progress.open=true;
     pages[3].append(manual,progress,logs);
 
+    const audition=group('音色 ID 试听',true);
+    audition.insertAdjacentHTML('beforeend', `
+        <label>音色 ID<input id="fa-audition-id" type="text" placeholder="输入或粘贴音色 ID" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+        <button type="button" id="fa-audition">试听</button>
+        <small>使用当前语言和试听文字，无需绑定角色。</small>`);
     const appearance=group('外观主题',true);
     const motion=document.createElement('label');motion.className='checkbox_label';
     motion.innerHTML='眼球动效<input type="checkbox" aria-label="眼球动效">';
@@ -131,7 +136,7 @@ export function installPanel({root,settings,$,stopAll,attachVoicePicker,bindRole
     };
     palette.append(swatches());
     appearance.append(swatches(),motion);
-    pages[4].append(appearance,block);
+    pages[4].append(audition,appearance,block);
     const about=group('使用说明');
     about.insertAdjacentHTML('beforeend','<p>拖动月亮或标题栏可移动位置。点击右上角星光图标可随时切换主题。</p><p>角色绑定后，第一次点生成，第二次点播放。插图和旁白变动不影响已保存的台词。</p><p>头像保存在账户设置，也会包含在导出的角色预设中。</p>');
     pages[4].append(about);
