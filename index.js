@@ -1,3 +1,4 @@
+import { setupPortrait } from './portrait.mjs';
 import { SpeechCache } from './speech-cache.mjs';
 import { installPanel } from './panel.mjs';
 import { BrowserAudioStore, synthesizeBrowser } from './browser-audio.mjs';
@@ -42,7 +43,7 @@ const voicePickers = new Set();
 let librarySyncTimer = 0;
 const root = document.createElement('section'); root.id = 'fish-dialogue';
 root.innerHTML = `
-<div class="inline-drawer"><div class="inline-drawer-toggle inline-drawer-header" role="button" tabindex="0"><b>Fish 对话音声</b><div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div></div><div class="inline-drawer-content"><small>版本 1.9.0</small>
+<div class="inline-drawer"><div class="inline-drawer-toggle inline-drawer-header" role="button" tabindex="0"><b>Fish 对话音声</b><div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div></div><div class="inline-drawer-content"><small>版本 2.0.0</small>
 <div class="fa-status" id="fa-status">就绪</div>
 <div class="fa-row"><button id="fa-latest">聊天序号音频生成</button></div>
 <label>聊天文本序号（留空为最新回复）<input id="fa-message" type="number" min="0" class="text_pole"></label>
@@ -56,7 +57,7 @@ root.innerHTML = `
 </details>
 <details open><summary>语言与世界书</summary>
 <label>专用世界书名称<input id="fa-book" class="text_pole"></label>
-<label>输出语言<select id="fa-language"><option value="orig">原文（关闭配音世界书）</option><option value="zh">中文</option><option value="en">英语</option><option value="ja">日语</option></select></label>
+<label>输出语言<select id="fa-language"><option value="orig">原文（关闭配音世界书）</option><option value="zh">中文</option><option value="en">英语</option><option value="ja">日语</option><option value="ja-asmr">日语 · ASMR 台本版</option></select></label>
 <div class="fa-row"><button id="fa-apply-language">应用语言</button><button id="fa-install-book">安装 / 挂载世界书</button><button id="fa-upgrade-book">升级世界书</button><button id="fa-add-regex">添加正则</button></div>
 <small>语言选择在“应用”成功后生效；只改变下一次聊天生成的提示词，旧消息不会自动翻译。挂载为全局世界书，语言条目为该账户所有聊天共享。</small>
 <label class="checkbox_label"><input id="fa-fallback" type="checkbox"> 原文模式或 now_plot 正文中兼容双引号及「」『』</label>
@@ -531,7 +532,7 @@ $('library-import-file').addEventListener('change', async () => {
 $('language').value = settings.language;
 $('key').value=apiKey;
 $('key').addEventListener('input', () => { stopAll(); apiKey = $('key').value.trim(); });
-click('key-save',()=>{settings.savedApiKey=apiKey;save();log('INFO',apiKey?'API Key 已保存到账户设置':'已清除保存的 API Key');});
+click('key-save',()=>{settings.savedApiKey=apiKey;save();$('status').textContent=apiKey?'密钥已保存':'已清除保存的密钥';log('INFO',apiKey?'API Key 已保存到账户设置':'已清除保存的 API Key');});
 click('add-regex',async()=>{await installPromptRegex(ctx());log('INFO','已添加 Talk-Emo 提示词过滤正则；立即生效，刷新后可在酒馆正则列表查看。');$('status').textContent='已添加正则：音声段不再发送给 LLM，聊天原文和播放保留';});
 function readRoleCard(card, strict) {
     const header = card.querySelector('.fa-voice-header');
@@ -559,7 +560,7 @@ function readRoleCard(card, strict) {
         if (strict) throw new Error('角色名不能为空');
         return null;
     }
-    return { name, defVoice, forms };
+    return { name, defVoice, forms, avatar:card.dataset.portrait || '' };
 }
 function collectVoices(strict = false) {
     const voices = Object.create(null);
@@ -570,7 +571,7 @@ function collectVoices(strict = false) {
             if (strict) throw new Error(`角色名【${entry.name}】重复`);
             continue;
         }
-        voices[entry.name] = Object.keys(entry.forms).length ? { default: entry.defVoice, forms: entry.forms } : entry.defVoice;
+        voices[entry.name] = (entry.avatar || Object.keys(entry.forms).length) ? { default: entry.defVoice, forms: entry.forms, ...(entry.avatar ? {avatar:entry.avatar} : {}) } : entry.defVoice;
     }
     return voices;
 }
@@ -653,7 +654,11 @@ function addVoice(name = '', voiceData = '') {
     };
     actions.append(addFormBtn, exportBookBtn);
 
-    card.append(header, formsContainer, actions);
+    setupPortrait(card,nameInput,voiceData?.avatar,()=>{settings.voices=collectVoices();save();inline?.schedule();},log);
+    const extras=document.createElement('details');
+    const title=document.createElement('summary');title.textContent='特殊形态';
+    extras.append(title,formsContainer,actions);
+    card.append(header,extras);
     $('voices').append(card);
 }
 function renderVoices() {
@@ -661,7 +666,7 @@ function renderVoices() {
     for (const [name, voiceData] of Object.entries(settings.voices || {})) addVoice(name, voiceData);
 }
 renderVoices();
-click('add', () => addVoice());
+click('add', () => {addVoice(); $('voices').lastElementChild.querySelector('.fa-voice-header input').focus();});
 click('save-voices', () => { syncVoices({ strict: true, stop: true }); log('INFO', '角色绑定已保存'); });
 click('reload-voices', () => {
     renderVoices();
@@ -831,6 +836,7 @@ async function applyLanguage() {
     await writeBook(name, selectLanguage(data, $('language').value));
     stopAll(); settings.language = $('language').value; save();
     inline?.refresh();
+    $('status').textContent='已应用 · '+$('language').selectedOptions[0].textContent;
     log('INFO', `世界书语言已切换为 ${settings.language}；对后续聊天生成生效`);
 }
 click('apply-language', applyLanguage);
@@ -848,6 +854,7 @@ click('install-book', async () => {
     if (!option) throw new Error('世界书已保存，但未找到挂载控件；请手动在世界书页面选择它');
     option.selected = true; window.jQuery('#world_info').trigger('change');
     settings.language = $('language').value; save();
+    $('status').textContent='已挂载 · '+name;
     log('INFO', `已挂载世界书 ${name}；其他世界书保持原有选择`);
 });
 click('upgrade-book', async () => {
@@ -863,7 +870,7 @@ click('upgrade-book', async () => {
     await writeBook(name, selectLanguage(upgraded, $('language').value));
     await w.updateWorldInfoList();
     stopAll(); settings.language = $('language').value; save(); inline?.refresh();
-    log('INFO', `世界书已升级为中文展示 + 隐藏音声格式。旧书备份：${backup}`);
+    log('INFO', `世界书已升级，支持日语 ASMR 台本版。旧书备份：${backup}`);
     $('status').textContent = '世界书已升级并备份；请生成一条新回复测试';
 });
 function download(blob, filename) {
@@ -941,7 +948,7 @@ function bindRole(name,voice) {
     renderVoices();save();inline.schedule();
     $('status').textContent='已绑定角色 · '+key;
 }
-installPanel({root,settings,$,stopAll,attachVoicePicker,bindRole,chatSpeakers,log});
+installPanel({root,settings,$,stopAll,attachVoicePicker,bindRole,chatSpeakers,log,save});
 
 const c=ctx();
 for (const event of ['CHAT_CHANGED','MESSAGE_DELETED','MESSAGE_SWIPED','MESSAGE_EDITED','MESSAGE_UPDATED',
@@ -980,4 +987,4 @@ for (const event of ['CHAT_CHANGED','MESSAGE_DELETED','MESSAGE_SWIPED','MESSAGE_
 
 $('audio').addEventListener('pause', () => inline.schedule());
 window.addEventListener('pagehide', event => { if(event.persisted){queue.stop();return;} stopAll(); clearInterval(progressTimer); inline.disconnect(); apiKey = ''; });
-log('INFO', '1.9.0 已加载；请点“升级世界书”和“添加正则”，启用 Talk-Emo 协议。');
+log('INFO', '2.0.0 已加载；请点“升级世界书”和“添加正则”，启用 Talk-Emo 协议。');

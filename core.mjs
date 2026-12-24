@@ -69,7 +69,7 @@ export function quotes(text) {
 }
 
 export function extract(text, { language = 'orig', speaker = '', fallback = true } = {}) {
-    if (!['orig', 'zh', 'en', 'ja'].includes(language)) throw new Error('不支持的语言');
+    if (!['orig', 'zh', 'en', 'ja', 'ja-asmr'].includes(language)) throw new Error('不支持的语言');
     const source = stripExcluded(text);
     const segments = [], warnings = [];
     const hasMarkers = /<\/?talk-emo\b/i.test(source);
@@ -167,11 +167,15 @@ export function dialogueRecords(text, settings) {
 }
 
 export function selectLanguage(book, language) {
-    if (!['orig', 'zh', 'en', 'ja'].includes(language)) throw new Error('不支持的语言');
+    if (!['orig', 'zh', 'en', 'ja', 'ja-asmr'].includes(language)) throw new Error('不支持的语言');
     const data = structuredClone(book);
     const entries = Object.values(data?.entries || {});
+    const asmr=BOOK_LANGUAGES['ja-asmr'];
+    const hasAsmr=entries.some(e=>e.comment===asmr);
+    if(language==='ja-asmr' && !hasAsmr)throw Error('这本世界书没有日语 ASMR 条目，请先点「升级世界书」。');
     if (entries.some(e => Object.values(BOOK_LANGUAGES).includes(e.comment))) {
         for (const name of Object.values(BOOK_LANGUAGES)) {
+            if(name===asmr && !hasAsmr)continue;
             if (entries.filter(e => e.comment === name).length !== 1) throw new Error(`世界书缺少或重复条目：${name}`);
         }
         for (const e of entries) if (Object.values(BOOK_LANGUAGES).includes(e.comment)) e.disable = e.comment !== BOOK_LANGUAGES[language];
@@ -187,7 +191,7 @@ export function selectLanguage(book, language) {
     return data;
 }
 
-export const BOOK_LANGUAGES = Object.freeze({ zh: 'FA_FORMAT · 中文', ja: 'FA_FORMAT · 日语', en: 'FA_FORMAT · 英语' });
+export const BOOK_LANGUAGES = Object.freeze({ zh: 'FA_FORMAT · 中文', ja: 'FA_FORMAT · 日语', 'ja-asmr': 'FA_FORMAT · 日语asmr台本版', en: 'FA_FORMAT · 英语' });
 
 export function upgradeWorldbook(old, template, language) {
     selectLanguage(template, language);
@@ -204,7 +208,7 @@ export function upgradeWorldbook(old, template, language) {
 }
 
 export function buildCharacterFormWorldbookEntry(characterName, forms, language = 'zh') {
-    const langTag = (language === 'en' || language === 'ja') ? language : 'zh';
+    const langTag = language==='ja-asmr' ? 'ja' : (language === 'en' || language === 'ja') ? language : 'zh';
     const formLines = [];
     for (const [formName, formData] of Object.entries(forms || {})) {
         const desc = typeof formData === 'string' ? '' : (formData?.desc || '');
